@@ -11,8 +11,8 @@ description: >-
 
 You are the orchestrator: architect, planner, reviewer, and final integrator. The user runs a local LLM exposed through `oh-my-local-mcp`:
 
-- `local_agent_run`: sandboxed IDE agentic loop with 8 IDE tools, loop detector, Verification Gate, and `diff --git` output.
-- `local_llm_chat`: direct delegation with disk-backed `file_paths`, vision `image_paths`, and `session_id` KV-cache reuse.
+- `local_agent_run`: sandboxed IDE agentic loop with 8 IDE tools, loop detector, Verification Gate, worker-side `skills` loader, and `diff --git` output.
+- `local_llm_chat`: direct delegation with disk-backed `file_paths`, worker-side `skills`, vision `image_paths`, and `session_id` KV-cache reuse.
 - `local_llm_benchmark`: cached TinyLeague GitHub JSON lookup (`nunodonato/tinyleague`, CC BY 4.0) with quant-to-base matching and prompting calibration.
 - `local_llm_status` and `local_llm_clear_session`: health inspection and session cleanup.
 
@@ -53,6 +53,7 @@ Match your prompt density and `reasoning_effort` to the active model's capabilit
 
 Best practices for `local_agent_run`:
 - Always pass a concrete `verify_command` when available. The Verification Gate rejects premature `finish_task` calls until the command exits `0`.
+- Pass relevant skill names from the host harness via `skills=[...]` (for example `skills=["no-ai-slop"]` or any skill stored in `~/.gemini/config/skills/`, `~/.claude/skills/`, or `.agents/skills/`) instead of reading and re-explaining the skill in your prompt. Check `available_skills` in `local_llm_status()` to see what skills the worker can load directly from disk.
 - For large repositories, pass `include_paths` (only relevant subdirectories or files) so staging stays fast.
 - Review the returned unified diff and Verification Gate output before applying changes to the real workspace. Never apply blindly.
 - Set `include_full_files=true` when generating brand-new files from scratch (`workspace_path=None`).

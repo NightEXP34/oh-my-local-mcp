@@ -32,6 +32,7 @@ Local LLM Engine (default: http://127.0.0.1:8080)
 - Isolated Sandboxed IDE: stages the repo into a temp directory (skipping `.git`, `node_modules`, `.venv`, `__pycache__`, `dist`, `build`), forwards `.venv/bin` and `node_modules/.bin` onto `PATH` read-only, enforces a strict path jail, and returns `diff --git` unified diffs.
 - Verification Gate and Guardrails: rejects `finish_task` if `verify_command` exits non-zero, catches repeated identical tool calls, streams SSE responses with a multi-scale text repetition loop guard (short/medium/long, with looser thresholds inside `reasoning`/`<think>` blocks to prevent false positives), and enforces hard output/reasoning character limits.
 - Orchestrator Token Savings: `local_llm_chat` reads `file_paths` straight from disk into the local engine's context window (e.g. 128k / 131072 or 256k / 262144 tokens), encodes `image_paths` for vision engines, and retains `session_id` history for KV-cache reuse.
+- Worker-Side Skill Loading: pass `skills=["my-skill"]` (a skill name or explicit `SKILL.md` path) to `local_agent_run` or `local_llm_chat`. The MCP server reads skills directly from your host harness's skill directories (`.agents/skills/`, `~/.gemini/config/skills/`, `~/.claude/skills/`, `~/.codex/skills/`, or custom `LOCAL_LLM_SKILL_DIRS`) and injects them into the worker, so the orchestrator never wastes tokens re-explaining skill rules.
 - Grounded Model Profiling: `local_llm_benchmark` pulls `models.json` and `scores.json` from [nunodonato/tinyleague](https://github.com/nunodonato/tinyleague) (cached 24h), maps quantized names to base weights, and returns prompting calibration hints.
 - Broad Compatibility: auto-detects the active model from `/v1/models`, supports native OpenAI `tool_calls` plus Qwen `<tool_call>` XML fallback, and drops unsupported fields (`reasoning_effort`, `stream_options`) automatically.
 
@@ -58,6 +59,7 @@ Local LLM Engine (default: http://127.0.0.1:8080)
 | `LOCAL_LLM_CMD_TIMEOUT` | `45` | Default sandbox `run_command` timeout (seconds) |
 | `LOCAL_LLM_MAX_OUTPUT_CHARS` | `32000` | Hard streaming character cap on assistant output |
 | `LOCAL_LLM_MAX_REASONING_CHARS` | `24000` | Hard streaming character cap on reasoning blocks |
+| `LOCAL_LLM_SKILL_DIRS` | *(empty)* | Optional extra host-harness skill dirs (colon-separated) for `skills=[...]` |
 
 ## Installation
 
@@ -109,6 +111,7 @@ How adaptive calibration works (full playbook in [SKILL.md](SKILL.md)):
 - First-time init: start the local engine, call `local_llm_status` and `local_llm_benchmark`. If a model is unlisted, either evaluate as you go or run a short manual probe first (recommended for frontier orchestrators).
 - Prompt detail by capability: for strong, high-scoring models, keep task briefs short to save orchestrator tokens. For smaller models (under 12B), over-explain once upfront (exact paths, signatures, edge cases) instead of burning retries, unless `MODELS.md` explicitly marks `"this little model is capable"`.
 - Anti-overthinking: watch `reasoning_tokens` and turn counts in `local_agent_run` output; step down `reasoning_effort` when a model spends too many reasoning tokens on simple work, and record the better default in `MODELS.md`.
+- Example worker-side skill delegation: if you already keep a skill in your harness folder (e.g. `~/.gemini/config/skills/no-ai-slop/SKILL.md` or `.agents/skills/code-style/SKILL.md`), pass `skills=["no-ai-slop"]` to `local_agent_run` or `local_llm_chat` instead of copying its rules into the prompt.
 
 ## Tests, License, and Credits
 

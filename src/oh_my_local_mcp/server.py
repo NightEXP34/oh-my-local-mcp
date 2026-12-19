@@ -17,6 +17,7 @@ from .client import (
 )
 from .config import Settings
 from .harness import AgenticHarness
+from .skills import discover_available_skills, load_skills_prompt
 
 ReasoningEffort = Literal["none", "low", "medium", "high", "xhigh", "max"]
 
@@ -68,6 +69,7 @@ async def local_llm_status() -> str:
         "configured_model": settings.model,
         "health": health,
         "models": models,
+        "available_skills": sorted(discover_available_skills(settings=settings).keys()),
         "active_sessions": {sid: len(msgs) for sid, msgs in _sessions.items()},
     }
     if models_error:
@@ -133,6 +135,7 @@ async def local_agent_run(
     model: str | None = None,
     include_full_files: bool = False,
     keep_sandbox: bool = False,
+    skills: list[str] | None = None,
 ) -> str:
     """
     Run the local LLM as an autonomous coding worker inside an isolated sandboxed IDE.
@@ -154,6 +157,9 @@ async def local_agent_run(
         model: Optional model ID override (auto-detected from /v1/models if omitted).
         include_full_files: If true, include full contents of created/modified files in the report.
         keep_sandbox: If true, preserve the temporary sandbox folder on disk and return its path.
+        skills: Optional list of skill names (e.g. ['no-ai-slop']) or SKILL.md paths. The MCP server
+            reads them directly from disk and injects them into the worker so the orchestrator does
+            not waste context re-explaining skill rules.
     """
     _, _, harness, _ = _refresh_runtime()
     try:
@@ -169,6 +175,7 @@ async def local_agent_run(
             model=model,
             keep_sandbox=keep_sandbox,
             include_full_files=include_full_files,
+            skills=skills,
         )
         return result.to_markdown()
     except Exception as exc:
@@ -187,16 +194,23 @@ async def local_llm_chat(
     json_mode: bool = False,
     session_id: str | None = None,
     model: str | None = None,
+    skills: list[str] | None = None,
 ) -> str:
     """
     Direct chat delegation to the local LLM without spawning a sandboxed IDE.
 
     Supports reading local files directly from disk (`file_paths`) into the local model's context
-    window to save orchestrator tokens, local image analysis (`image_paths`) for vision-enabled
-    backends, and stateful multi-turn KV-cache reuse (`session_id`).
+    window to save orchestrator tokens, loading local skills directly from disk (`skills`),
+    local image analysis (`image_paths`) for vision-enabled backends, and stateful multi-turn
+    KV-cache reuse (`session_id`).
     """
     settings, client, _, _ = _refresh_runtime()
     start = time.monotonic()
+
+    skills_block, skills_loaded, skills_missing = load_skills_prompt(skills, settings=settings)
+    effective_system = system_prompt or ""
+    if skills_block:
+        effective_system = f"{effective_system}\n\n{skills_block}".strip()
 
     prompt_text = prompt
     if file_paths:
@@ -219,14 +233,14 @@ async def local_llm_chat(
         history = _sessions.get(session_id)
         if history is None:
             history = []
-            if system_prompt:
-                history.append({"role": "system", "content": system_prompt})
+            if effective_system:
+                history.append({"role": "system", "content": effective_system})
             _sessions[session_id] = history
         messages = list(history) + [user_message]
     else:
         messages = []
-        if system_prompt:
-            messages.append({"role": "system", "content": system_prompt})
+        if effective_system:
+            messages.append({"role": "system", "content": effective_system})
         messages.append(user_message)
 
     try:
@@ -264,6 +278,10 @@ async def local_llm_chat(
         meta_parts.append(f"speed={tok_per_s:.1f} tok/s")
     if session_id:
         meta_parts.append(f"session_id={session_id}")
+    if skills_loaded:
+        meta_parts.append(f"skills={','.join(skills_loaded)}")
+    if skills_missing:
+        meta_parts.append(f"missing_skills={','.join(skills_missing)}")
 
     guard_info = response.get("_oh_my_local_guard")
     guard_notice = ""

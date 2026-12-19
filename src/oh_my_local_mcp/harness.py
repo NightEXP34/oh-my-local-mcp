@@ -10,6 +10,7 @@ from typing import Any
 
 from .client import LocalLLMClient
 from .sandbox import CommandResult, SandboxIDE
+from .skills import load_skills_prompt
 
 
 IDE_TOOLS_SCHEMA: list[dict[str, Any]] = [
@@ -191,6 +192,8 @@ class HarnessResult:
     text_loops_caught: int
     elapsed_seconds: float
     sandbox_path: str | None
+    skills_loaded: list[str] = field(default_factory=list)
+    skills_missing: list[str] = field(default_factory=list)
     trace: list[str] = field(default_factory=list)
 
     def to_markdown(self) -> str:
@@ -213,6 +216,10 @@ class HarnessResult:
         ]
         if self.sandbox_path:
             lines.append(f"- **Sandbox Path (kept)**: `{self.sandbox_path}`")
+        if self.skills_loaded:
+            lines.append(f"- **Skills Loaded (worker-side)**: {', '.join(f'`{s}`' for s in self.skills_loaded)}")
+        if self.skills_missing:
+            lines.append(f"- **Skills Not Found**: {', '.join(f'`{s}`' for s in self.skills_missing)}")
 
         # Surface efficiency signals so the orchestrator can tune reasoning_effort / MODELS.md
         efficiency_notes: list[str] = []
@@ -357,6 +364,7 @@ class AgenticHarness:
         model: str | None = None,
         keep_sandbox: bool = False,
         include_full_files: bool = False,
+        skills: list[str] | None = None,
     ) -> HarnessResult:
         settings = self.client.settings
         turns_limit = max(1, max_turns or settings.default_max_turns)
@@ -393,6 +401,15 @@ class AgenticHarness:
             resolved_model = await self.client.resolve_model(model)
             initial_listing = sandbox.list_files(".", max_depth=3)
 
+            skills_block, skills_loaded, skills_missing = load_skills_prompt(
+                skills,
+                workspace_path=workspace_path,
+                settings=settings,
+            )
+            system_prompt = HARNESS_SYSTEM_PROMPT
+            if skills_block:
+                system_prompt = f"{HARNESS_SYSTEM_PROMPT}\n\n{skills_block}"
+
             user_prompt_parts = [f"## Task\n{task}"]
             if verify_command:
                 user_prompt_parts.append(
@@ -402,7 +419,7 @@ class AgenticHarness:
             user_prompt_parts.append(f"## Initial Sandbox Workspace Listing\n```\n{initial_listing}\n```")
 
             messages: list[dict[str, Any]] = [
-                {"role": "system", "content": HARNESS_SYSTEM_PROMPT},
+                {"role": "system", "content": system_prompt},
                 {"role": "user", "content": "\n\n".join(user_prompt_parts)},
             ]
 
@@ -565,6 +582,8 @@ class AgenticHarness:
                 text_loops_caught=text_loops_caught,
                 elapsed_seconds=elapsed,
                 sandbox_path=str(sandbox.workspace) if keep_sandbox else None,
+                skills_loaded=skills_loaded,
+                skills_missing=skills_missing,
                 trace=trace,
             )
         finally:

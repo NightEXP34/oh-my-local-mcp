@@ -45,6 +45,7 @@ class Settings:
     max_reasoning_chars: int
     benchmark_base_url: str
     cache_dir: str
+    skill_dirs: tuple[str, ...] = ()
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -54,6 +55,8 @@ class Settings:
         benchmark_base_url = os.getenv("LOCAL_LLM_BENCHMARK_BASE_URL", DEFAULT_TINYLEAGUE_BASE_URL).rstrip("/")
         default_cache = str(Path.home() / ".cache" / "oh-my-local-mcp")
         cache_dir = os.getenv("LOCAL_LLM_CACHE_DIR", default_cache).strip() or default_cache
+        raw_skill_dirs = os.getenv("LOCAL_LLM_SKILL_DIRS", "").strip()
+        skill_dirs = tuple(p.strip() for p in raw_skill_dirs.split(os.pathsep) if p.strip()) if raw_skill_dirs else ()
         return cls(
             base_url=base_url,
             model=model,
@@ -68,4 +71,5 @@ class Settings:
             max_reasoning_chars=_env_int("LOCAL_LLM_MAX_REASONING_CHARS", 24_000),
             benchmark_base_url=benchmark_base_url,
             cache_dir=cache_dir,
+            skill_dirs=skill_dirs,
         )
