@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pytest
@@ -95,5 +96,100 @@ async def test_sandbox_run_command_and_timeout() -> None:
 
         timed = await sb.run_command("python3 -c 'import time; time.sleep(5)'", timeout_seconds=1)
         assert timed.timed_out is True
+    finally:
+        sb.cleanup()
+
+
+def test_atomic_multi_edit_success() -> None:
+    sb = SandboxIDE()
+    try:
+        sb.write_file(
+            "mod.py",
+            "a = 1\nb = 2\nc = 3\nd = 4\n",
+        )
+        res = sb.edit_file(
+            "mod.py",
+            edits=[
+                {"old_text": "a = 1", "new_text": "a = 10"},
+                {"old_text": "b = 2", "new_text": "b = 20"},
+                {"old_text": "c = 3", "new_text": "c = 30"},
+            ],
+        )
+        assert "applied 3 edit(s)" in res
+        assert "3 replacement(s)" in res
+        assert sb.read_file("mod.py").find("a = 10") != -1
+        assert "b = 20" in sb.read_file("mod.py")
+        assert "c = 30" in sb.read_file("mod.py")
+    finally:
+        sb.cleanup()
+
+
+def test_atomic_multi_edit_rollback_on_failure() -> None:
+    sb = SandboxIDE()
+    try:
+        original = "a = 1\nb = 2\nc = 3\n"
+        sb.write_file("mod.py", original)
+        res = sb.edit_file(
+            "mod.py",
+            edits=[
+                {"old_text": "a = 1", "new_text": "a = 10"},
+                {"old_text": "NOT_PRESENT", "new_text": "x"},
+                {"old_text": "c = 3", "new_text": "c = 30"},
+            ],
+        )
+        assert res.startswith("Error:")
+        assert "#1" in res
+        # File must remain unchanged (atomic rollback).
+        assert sb.read_file("mod.py").find("a = 10") == -1
+        assert "a = 1" in sb.read_file("mod.py")
+    finally:
+        sb.cleanup()
+
+
+def test_ancestor_init_auto_include(tmp_path: Path) -> None:
+    src = tmp_path / "repo"
+    (src / "pkg" / "sub").mkdir(parents=True)
+    (src / "__init__.py").write_text("# root\n", encoding="utf-8")
+    (src / "pkg" / "__init__.py").write_text("# pkg\n", encoding="utf-8")
+    (src / "pkg" / "sub" / "__init__.py").write_text("# sub\n", encoding="utf-8")
+    (src / "pkg" / "sub" / "mod.py").write_text("x = 1\n", encoding="utf-8")
+
+    sb = SandboxIDE(source_path=str(src), include_paths=["pkg/sub/mod.py"])
+    try:
+        listing = sb.list_files()
+        assert "pkg/sub/mod.py" in listing
+        assert "__init__.py" in listing
+        assert "pkg/__init__.py" in listing
+        assert "pkg/sub/__init__.py" in listing
+    finally:
+        sb.cleanup()
+
+
+async def test_run_command_pythonpath_prepends_workspace() -> None:
+    sb = SandboxIDE()
+    try:
+        res = await sb.run_command("python3 -c \"import os; print(os.environ['PYTHONPATH'])\"")
+        assert res.exit_code == 0
+        first = res.stdout.strip().split(os.pathsep)[0]
+        assert first == str(sb.workspace)
+    finally:
+        sb.cleanup()
+
+
+def test_compute_diff_stat_summary(tmp_path: Path) -> None:
+    src = tmp_path / "repo"
+    src.mkdir()
+    (src / "a.py").write_text("x = 1\ny = 2\n", encoding="utf-8")
+
+    sb = SandboxIDE(source_path=str(src))
+    try:
+        sb.edit_file("a.py", "x = 1", "x = 42")
+        sb.write_file("b.py", "new = True\n")
+        diff = sb.compute_diff()
+        assert "a.py | +1 -1" in diff.stat_summary
+        assert "b.py | +1 -0" in diff.stat_summary
+        assert "2 file(s) changed" in diff.stat_summary
+        assert "2 insertion(s)(+)" in diff.stat_summary
+        assert "1 deletion(s)(-)" in diff.stat_summary
     finally:
         sb.cleanup()

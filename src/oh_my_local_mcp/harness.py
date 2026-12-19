@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import json
 import re
+import tempfile
 import time
+import uuid
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Literal
 
 from .client import LocalLLMClient
@@ -15,6 +18,7 @@ from .staging import StagedRunManager
 
 
 WriteMode = Literal["staged", "direct", "readonly"]
+DiffMode = Literal["auto", "stat", "full", "none"]
 
 
 IDE_TOOLS_SCHEMA: list[dict[str, Any]] = [
@@ -75,8 +79,24 @@ IDE_TOOLS_SCHEMA: list[dict[str, Any]] = [
                     "old_text": {"type": "string", "description": "Exact existing text to replace."},
                     "new_text": {"type": "string", "description": "Replacement text."},
                     "replace_all": {"type": "boolean", "description": "Replace all matches (default false)."},
+                    "edits": {
+                        "type": "array",
+                        "description": (
+                            "Optional atomic multi-edit list. When provided, old_text/new_text are ignored. "
+                            "All edits are validated in memory and applied in a single write."
+                        ),
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "old_text": {"type": "string", "description": "Exact existing text to replace."},
+                                "new_text": {"type": "string", "description": "Replacement text."},
+                                "replace_all": {"type": "boolean", "description": "Replace all matches (default false)."},
+                            },
+                            "required": ["old_text", "new_text"],
+                        },
+                    },
                 },
-                "required": ["path", "old_text", "new_text"],
+                "required": ["path"],
             },
         },
     },
@@ -161,6 +181,8 @@ Workflow:
 6. Do not leave temporary debug scripts behind unless they are proper tests requested by the task.
 7. Only when everything passes, call `finish_task` with a concise summary and verification notes.
 
+Always execute commands relative to the sandbox root ('.'). Never cd into or modify paths outside the sandbox.
+
 Be thorough, concise, and never fabricate test results."""
 
 
@@ -203,6 +225,11 @@ class HarnessResult:
     run_id: str | None = None
     applied_directly: bool = False
     apply_message: str = ""
+    diff_mode: str = "auto"
+    diff_stat: str = ""
+    diff_path: str | None = None
+    max_diff_lines: int = 200
+    rescue_gate: bool = False
 
     def to_markdown(self) -> str:
         tok_per_s = (
@@ -237,6 +264,8 @@ class HarnessResult:
             lines.append(f"- **Skills Loaded (worker-side)**: {', '.join(f'`{s}`' for s in self.skills_loaded)}")
         if self.skills_missing:
             lines.append(f"- **Skills Not Found**: {', '.join(f'`{s}`' for s in self.skills_missing)}")
+        if self.rescue_gate:
+            lines.append("- **Rescue Verification Gate**: triggered (final-turn verification promoted this run to `verified_success`).")
 
         # Surface efficiency signals so the orchestrator can tune reasoning_effort / MODELS.md
         efficiency_notes: list[str] = []
@@ -267,10 +296,20 @@ class HarnessResult:
             lines.append("\n### Worker Verification Notes")
             lines.append(self.verification_notes)
 
+        # P0.1: diff_mode-aware report formatting.
+        compact_stat_mode = self.diff_mode == "stat" or (
+            self.diff_mode == "auto" and self.applied_directly and self.status == "verified_success"
+        )
+
+        # Render Verification Gate only once: tail 800 chars in compact_stat_mode, full 4000 otherwise.
         if self.verify_result is not None:
             gate = "PASSED" if self.verify_result.exit_code == 0 else "FAILED"
-            lines.append(f"\n### Verification Gate (`{self.verify_result.command}` -> {gate})")
-            lines.append(f"```text\n{self.verify_result.format(4000)}\n```")
+            if compact_stat_mode:
+                lines.append(f"\n### Verification Gate (`{self.verify_result.command}` -> {gate})")
+                lines.append(f"```text\n{self.verify_result.format(800)}\n```")
+            else:
+                lines.append(f"\n### Verification Gate (`{self.verify_result.command}` -> {gate})")
+                lines.append(f"```text\n{self.verify_result.format(4000)}\n```")
 
         lines.append("\n### Changed Files")
         if not (self.created_files or self.modified_files or self.deleted_files):
@@ -283,9 +322,40 @@ class HarnessResult:
             if self.deleted_files:
                 lines.append(f"- **Deleted**: {', '.join(f'`{f}`' for f in self.deleted_files)}")
 
+        if self.diff_mode == "none":
+            # Compact header + summary + verification gate + changed files + stat only.
+            if self.diff_stat:
+                lines.append("\n### Diff Stat")
+                lines.append(f"```text\n{self.diff_stat}\n```")
+            return "\n".join(lines)
+
+        if compact_stat_mode:
+            # Compact report: no large inline unified diff, no verbose execution trace.
+            if self.diff_stat:
+                lines.append("\n### Diff Stat")
+                lines.append(f"```text\n{self.diff_stat}\n```")
+            if self.diff_path:
+                lines.append(f"\nFull diff saved to: `{self.diff_path}`")
+            return "\n".join(lines)
+
+        if self.diff_stat:
+            lines.append("\n### Diff Stat")
+            lines.append(f"```text\n{self.diff_stat}\n```")
+
         if self.unified_diff:
-            lines.append("\n### Unified Diff")
-            lines.append(f"```diff\n{self.unified_diff}\n```")
+            diff_lines = self.unified_diff.splitlines()
+            if self.diff_mode == "auto" and len(diff_lines) > self.max_diff_lines:
+                lines.append("\n### Unified Diff")
+                lines.append(
+                    f"```diff\n"
+                    + "\n".join(diff_lines[: self.max_diff_lines])
+                    + f"\n... [truncated: showing {self.max_diff_lines} of {len(diff_lines)} diff lines] ...\n```"
+                )
+                if self.diff_path:
+                    lines.append(f"Full diff saved to: `{self.diff_path}`")
+            else:
+                lines.append("\n### Unified Diff")
+                lines.append(f"```diff\n{self.unified_diff}\n```")
 
         if self.file_contents:
             lines.append("\n### Full File Contents")
@@ -384,10 +454,15 @@ class AgenticHarness:
         include_full_files: bool = False,
         skills: list[str] | None = None,
         write_mode: WriteMode = "staged",
+        diff_mode: DiffMode = "auto",
+        max_diff_lines: int | None = None,
+        max_wall_seconds: int | None = None,
     ) -> HarnessResult:
         settings = self.client.settings
         turns_limit = max(1, max_turns or settings.default_max_turns)
         effort = reasoning_effort or settings.default_reasoning_effort
+        eff_max_diff_lines = max_diff_lines if max_diff_lines is not None else settings.default_max_diff_lines
+        wall_limit = max_wall_seconds if max_wall_seconds is not None else settings.default_max_wall_seconds
         start_time = time.monotonic()
 
         sandbox = SandboxIDE(
@@ -415,6 +490,8 @@ class AgenticHarness:
 
         # Tracks identical calls since the last mutating edit to catch spinning/overthinking loops
         seen_since_mutation: set[str] = set()
+        # P0.4: anti-over-read tracking
+        consecutive_read_calls = 0
 
         try:
             resolved_model = await self.client.resolve_model(model)
@@ -443,6 +520,14 @@ class AgenticHarness:
             ]
 
             for turn in range(1, turns_limit + 1):
+                # P0.3: soft wall-clock deadline — break cleanly BEFORE risking a hard MCP client timeout.
+                if turn > 1 and wall_limit > 0 and (time.monotonic() - start_time) >= wall_limit:
+                    status = "time_budget_reached"
+                    trace.append(
+                        f"turn {turn}: soft wall-clock deadline reached "
+                        f"({time.monotonic() - start_time:.1f}s >= {wall_limit}s); stopping cleanly."
+                    )
+                    break
                 turns_used = turn
                 response = await self.client.chat_completion(
                     messages=messages,
@@ -554,6 +639,7 @@ class AgenticHarness:
                     call_sig = f"{tc.name}:{json.dumps(tc.arguments, sort_keys=True, ensure_ascii=False)}"
                     if tc.name in _MUTATING_TOOLS:
                         seen_since_mutation.clear()
+                        consecutive_read_calls = 0
                         tool_output = await self._dispatch_tool(sandbox, tc)
                     elif call_sig in seen_since_mutation:
                         repeated_calls_caught += 1
@@ -565,6 +651,19 @@ class AgenticHarness:
                     else:
                         seen_since_mutation.add(call_sig)
                         tool_output = await self._dispatch_tool(sandbox, tc)
+
+                    # P0.4: turn-budget countdown & anti-over-read nudge.
+                    if tc.name in ("list_files", "read_file", "grep_search"):
+                        consecutive_read_calls += 1
+                    remaining = turns_limit - turn
+                    if 1 <= remaining <= 3:
+                        tool_output += f"\n[Turns left: {remaining}/{turns_limit}. Finish edits and call finish_task.]"
+                    if consecutive_read_calls >= 5 and remaining <= turns_limit // 2:
+                        tool_output += (
+                            "\n[Budget nudge] You have spent half your turn budget reading. "
+                            "Begin writing/editing target files now."
+                        )
+                        consecutive_read_calls = 0
 
                     trace.append(f"turn {turn}: {tc.name}({_summarize_args(tc.arguments)})")
                     messages.append(
@@ -585,6 +684,20 @@ class AgenticHarness:
             # Zero-Double-Write: stage sandbox changes instead of forcing the orchestrator
             # to rewrite files itself.
             has_changes = bool(diff.created or diff.modified or diff.deleted)
+
+            # P0.2: Final-Turn Rescue Verification Gate
+            rescue_gate = False
+            if status in ("max_turns_reached", "time_budget_reached") and verify_command and has_changes:
+                last_verify_result = await sandbox.run_command(verify_command)
+                trace.append(
+                    f"rescue_gate: `{verify_command}` -> exit {last_verify_result.exit_code}"
+                )
+                if last_verify_result.exit_code == 0:
+                    status = "verified_success"
+                    rescue_gate = True
+                    if not final_summary:
+                        final_summary = "Changes passed the automatic final-turn Rescue Verification Gate."
+
             run_id: str | None = None
             applied_directly = False
             apply_message = ""
@@ -630,6 +743,16 @@ class AgenticHarness:
                 run_id = staged.run_id
             # Else (readonly / no changes / no staging manager): finally: sandbox.cleanup() removes it.
 
+            # P0.1: diff_path saving
+            diff_path: str | None = None
+            if diff.unified_diff and (
+                diff_mode == "stat"
+                or (diff_mode == "auto" and applied_directly and status == "verified_success")
+                or (diff_mode == "auto" and len(diff.unified_diff.splitlines()) > eff_max_diff_lines)
+            ):
+                diff_path = str(Path(tempfile.gettempdir()) / f"oh-my-local-mcp-diff-{uuid.uuid4().hex[:8]}.diff")
+                Path(diff_path).write_text(diff.unified_diff + "\n", encoding="utf-8")
+
             return HarnessResult(
                 status=status,
                 model=resolved_model,
@@ -657,6 +780,11 @@ class AgenticHarness:
                 run_id=run_id,
                 applied_directly=applied_directly,
                 apply_message=apply_message,
+                diff_mode=diff_mode,
+                diff_stat=diff.stat_summary,
+                diff_path=diff_path,
+                max_diff_lines=eff_max_diff_lines,
+                rescue_gate=rescue_gate,
             )
         finally:
             sandbox.cleanup()
@@ -685,9 +813,10 @@ class AgenticHarness:
             if tc.name == "edit_file":
                 return sandbox.edit_file(
                     path=str(args["path"]),
-                    old_text=str(args["old_text"]),
-                    new_text=str(args["new_text"]),
+                    old_text=str(args.get("old_text", "")),
+                    new_text=str(args.get("new_text", "")),
                     replace_all=bool(args.get("replace_all", False)),
+                    edits=args.get("edits"),
                 )
             if tc.name == "delete_file":
                 return sandbox.delete_file(path=str(args["path"]))

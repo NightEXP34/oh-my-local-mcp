@@ -41,6 +41,11 @@ Local LLM Engine (default: http://127.0.0.1:8080)
 - Worker-Side Skill Loading: pass `skills=["my-skill"]` (a skill name or explicit `SKILL.md` path) to `local_agent_run` or `local_llm_chat`. The MCP server reads skills directly from your host harness's skill directories (`.agents/skills/`, `~/.gemini/config/skills/`, `~/.claude/skills/`, `~/.codex/skills/`, or custom `LOCAL_LLM_SKILL_DIRS`) and injects them into the worker, so the orchestrator never wastes tokens re-explaining skill rules.
 - Grounded Model Profiling: `local_llm_benchmark` pulls `models.json` and `scores.json` from [nunodonato/tinyleague](https://github.com/nunodonato/tinyleague) (cached 24h), maps quantized names to base weights, and returns prompting calibration hints.
 - Broad Compatibility: auto-detects the active model from `/v1/models`, supports native OpenAI `tool_calls` plus Qwen `<tool_call>` XML fallback, and drops unsupported fields (`reasoning_effort`, `stream_options`) automatically.
+- Diff Control: `diff_mode="auto"` (default) returns a compact stat summary and saves the full diff to `diff_path` on verified `direct` runs so large diffs do not bloat orchestrator context. Staged runs cap inline diffs at `LOCAL_LLM_MAX_DIFF_LINES`.
+- Final-Turn Rescue Verification Gate: automatically runs `verify_command` when a run hits `max_turns_reached` or the soft `max_wall_seconds` deadline, promoting it to `verified_success` if the tests pass before hard MCP client timeouts occur.
+- Turn-Budget Countdown & Anti-Over-Read Nudge: tracks consecutive read-only tool calls and warns the worker when it spends too much of its turn budget exploring instead of editing.
+- Atomic Multi-Edit: the sandbox `edit_file` tool supports `edits=[...]` to apply multiple text replacements in a single atomic write.
+- Editable Install Protection: `PYTHONPATH` and ancestor `__init__.py` auto-include prevent editable Python installs from shadowing modified files inside the sandbox.
 
 ## Tools
 
@@ -67,6 +72,8 @@ Local LLM Engine (default: http://127.0.0.1:8080)
 | `LOCAL_LLM_CMD_TIMEOUT` | `45` | Default sandbox `run_command` timeout (seconds) |
 | `LOCAL_LLM_MAX_OUTPUT_CHARS` | `32000` | Hard streaming character cap on assistant output |
 | `LOCAL_LLM_MAX_REASONING_CHARS` | `24000` | Hard streaming character cap on reasoning blocks |
+| `LOCAL_LLM_MAX_WALL_SECONDS` | `145` | Soft wall-clock deadline (seconds) before hard MCP client timeouts |
+| `LOCAL_LLM_MAX_DIFF_LINES` | `200` | Maximum inline diff lines before truncating and saving to `diff_path` |
 | `LOCAL_LLM_SKILL_DIRS` | *(empty)* | Optional extra host-harness skill dirs (colon-separated) for `skills=[...]` |
 
 ## Installation
@@ -128,6 +135,29 @@ How adaptive calibration works (full playbook in [SKILL.md](SKILL.md)):
 - Prompt detail by capability: for strong, high-scoring models, keep task briefs short to save orchestrator tokens. For smaller models (under 12B), over-explain once upfront (exact paths, signatures, edge cases) instead of burning retries, unless `MODELS.md` explicitly marks `"this little model is capable"`.
 - Anti-overthinking: watch `reasoning_tokens` and turn counts in `local_agent_run` output; step down `reasoning_effort` when a model spends too many reasoning tokens on simple work, and record the better default in `MODELS.md`.
 - Example worker-side skill delegation: if you already keep a skill in your harness folder (e.g. `~/.gemini/config/skills/no-ai-slop/SKILL.md` or `.agents/skills/code-style/SKILL.md`), pass `skills=["no-ai-slop"]` to `local_agent_run` or `local_llm_chat` instead of copying its rules into the prompt.
+
+### First-time use token overhead
+
+On first-time use with a new local model, the orchestrator naturally spends more frontier tokens. It runs `local_llm_benchmark`, writes the initial `MODELS.md` profile, and reviews `staged` diffs while learning how the worker behaves. This is like a manager getting to know a new employee's strengths and quirks before delegating directly. Once calibrated (typically after 3 clean verified runs), graduating to `write_mode="direct"` + `diff_mode="auto"` and running `/compact` between project milestones drops frontier token usage sharply.
+
+## Uninstall
+
+### Uninstall with an AI Agent
+
+Paste this prompt into your AI coding agent to remove the integration:
+
+> Uninstall `oh-my-local-mcp`. Unregister the MCP server, remove the skill folder, and explicitly remove the injected `## Orchestrator Rule (oh-my-local-mcp)` block from the host harness's always-on instruction file such as `~/.gemini/config/GEMINI.md`, `AGENTS.md`, or `CLAUDE.md` so the main agent returns to normal single-agent behavior.
+
+### Manual Uninstall
+
+Run the following commands to remove the server, skill folder, and cache:
+
+```bash
+agy mcp remove oh-my-local-mcp
+rm -rf ~/.gemini/config/skills/oh-my-local-mcp ~/.cache/oh-my-local-mcp
+```
+
+Then manually remove the `## Orchestrator Rule (oh-my-local-mcp)` block from `~/.gemini/config/GEMINI.md`, `AGENTS.md`, or `CLAUDE.md`.
 
 ## Tests, License, and Credits
 

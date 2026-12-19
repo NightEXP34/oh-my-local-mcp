@@ -22,6 +22,7 @@ from .staging import StagedRunManager
 
 ReasoningEffort = Literal["none", "low", "medium", "high", "xhigh", "max"]
 WriteMode = Literal["staged", "direct", "readonly"]
+DiffMode = Literal["auto", "stat", "full", "none"]
 
 mcp = MCPServer(
     "oh-my-local-mcp",
@@ -145,6 +146,9 @@ async def local_agent_run(
     keep_sandbox: bool = False,
     skills: list[str] | None = None,
     write_mode: WriteMode = "staged",
+    diff_mode: DiffMode = "auto",
+    max_diff_lines: int | None = None,
+    max_wall_seconds: int | None = None,
 ) -> str:
     """
     Run the local LLM as an autonomous coding worker inside an isolated sandboxed IDE.
@@ -190,6 +194,9 @@ async def local_agent_run(
             include_full_files=include_full_files,
             skills=skills,
             write_mode=write_mode,
+            diff_mode=diff_mode,
+            max_diff_lines=max_diff_lines,
+            max_wall_seconds=max_wall_seconds,
         )
         return result.to_markdown()
     except Exception as exc:

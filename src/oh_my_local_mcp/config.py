@@ -46,6 +46,8 @@ class Settings:
     benchmark_base_url: str
     cache_dir: str
     skill_dirs: tuple[str, ...] = ()
+    default_max_wall_seconds: int = 145
+    default_max_diff_lines: int = 200
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -72,4 +74,6 @@ class Settings:
             benchmark_base_url=benchmark_base_url,
             cache_dir=cache_dir,
             skill_dirs=skill_dirs,
+            default_max_wall_seconds=_env_int("LOCAL_LLM_MAX_WALL_SECONDS", 145),
+            default_max_diff_lines=_env_int("LOCAL_LLM_MAX_DIFF_LINES", 200),
         )

@@ -132,3 +132,26 @@ Template for a model entry:
 - Recommended settings: default reasoning_effort, max_turns, ideal vs avoided tasks.
 - Last updated: YYYY-MM-DD (short note on what changed).
 ```
+
+---
+
+## Telemetry-Backed Efficiency Rules
+
+### Context-Window Hygiene (P1.1)
+
+Between major project milestones or waves, prompt the user to run `/compact` (or start a fresh session) so the orchestrator avoids paying an O(N^2) prefix re-ingestion tax on long transcripts.
+
+### Compact Output Handling (P1.2)
+
+Pass `diff_mode="auto"` (default) or `"stat"` with `write_mode="direct"` on trusted models so verified runs return a compact stat summary plus `diff_path` instead of flooding orchestrator context. If a run saves a large output file, read only the top ~20 lines to confirm `verified_success` or `Applied Directly: yes`.
+
+### Fast-Turn `reasoning_effort` & `max_turns` Matrix (P1.3)
+
+- `reasoning_effort="none"` + `max_turns=16-18` for unit tests, boilerplate, CLI wiring, docs, and mechanical fixes (fast turns, finishes well under the soft wall-clock deadline).
+- `reasoning_effort="low"` + `max_turns=16` for scoped UI/feature modules (1-3 files).
+- `reasoning_effort="medium"` strictly for subtle algorithms or state machines (1-2 files), never mixed tasks.
+- Keep every `local_agent_run` single-purpose and ensure `include_paths` covers all paths needed by `verify_command`.
+
+### `write_mode="direct"` Graduation Rule & First-Time Expectation (P1.4)
+
+First-time use with a new model naturally costs more orchestrator tokens (onboarding, benchmarking, and reviewing `staged` runs while learning the worker's reliability, like a manager learning a new employee's work). Start new models on `write_mode="staged"`. Once a model completes >= 3 clean verified runs (logged in `MODELS.md`), default to `write_mode="direct"` + `diff_mode="auto"` whenever a concrete `verify_command` is supplied; reserve `staged` for risky refactors or tasks without automated verification.

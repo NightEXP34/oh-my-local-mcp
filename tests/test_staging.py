@@ -228,7 +228,7 @@ async def test_direct_write_mode_applies_only_when_gate_passes(tmp_path: Path) -
         res2 = await harness2.run(
             task="Add greet.py.",
             workspace_path=str(repo2),
-            verify_command="python3 greet.py",
+            verify_command="python3 -c 'import sys; sys.exit(1)'",
             max_turns=1,
             write_mode="direct",
         )

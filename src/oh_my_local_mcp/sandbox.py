@@ -13,6 +13,7 @@ import signal
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 
 DEFAULT_IGNORE_DIRS = frozenset(
@@ -76,6 +77,7 @@ class SandboxDiff:
     deleted: list[str]
     unified_diff: str
     file_contents: dict[str, str]
+    stat_summary: str = ""
 
 
 class SandboxIDE:
@@ -144,8 +146,27 @@ class SandboxIDE:
                 else:
                     dst.parent.mkdir(parents=True, exist_ok=True)
                     shutil.copy2(src, dst)
+                # P0.6a: auto-include ancestor __init__.py files so staged packages stay importable.
+                self._include_ancestor_init(rel)
         else:
             self._copy_tree(self.source_path, self.workspace)
+
+    def _include_ancestor_init(self, rel: str) -> None:
+        """Copy ancestor __init__.py files from source into the workspace (P0.6a)."""
+        if not self.source_path:
+            return
+        rel_path = Path(rel)
+        # Walk parent directories of rel up to (but excluding) the workspace root.
+        parents = list(rel_path.parents)
+        # parents includes the path itself for dirs; skip the rel itself if it's a file.
+        for parent in parents:
+            if parent == Path("."):
+                break
+            init_src = self.source_path / parent / "__init__.py"
+            init_dst = self.workspace / parent / "__init__.py"
+            if init_src.is_file() and not init_dst.exists():
+                init_dst.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(init_src, init_dst)
 
     def _copy_tree(self, src_dir: Path, dst_dir: Path) -> None:
         dst_dir.mkdir(parents=True, exist_ok=True)
@@ -260,14 +281,52 @@ class SandboxIDE:
     def edit_file(
         self,
         path: str,
-        old_text: str,
-        new_text: str,
+        old_text: str = "",
+        new_text: str = "",
         replace_all: bool = False,
+        edits: list[dict[str, Any]] | None = None,
     ) -> str:
         target = self._resolve(path)
         if not target.is_file():
             return f"Error: File not found: {path}"
         content = target.read_text(encoding="utf-8", errors="replace")
+        rel = target.relative_to(self.workspace).as_posix()
+
+        if edits is not None:
+            # P0.5: atomic multi-edit — validate all edits in memory, write once.
+            if not edits:
+                return "Error: edits list is empty."
+            updated = content
+            total_replacements = 0
+            for idx, edit in enumerate(edits):
+                e_old = edit.get("old_text", "")
+                e_new = edit.get("new_text", "")
+                e_replace_all = bool(edit.get("replace_all", False))
+                if not e_old:
+                    return f"Error: edit #{idx} has empty old_text; no changes were applied."
+                count = updated.count(e_old)
+                if count == 0:
+                    return (
+                        f"Error: edit #{idx} old_text not found in {path}; "
+                        "no changes were applied."
+                    )
+                if count > 1 and not e_replace_all:
+                    return (
+                        f"Error: edit #{idx} old_text matched {count} times in {path}; "
+                        "no changes were applied. Provide more context or set replace_all=true."
+                    )
+                if e_replace_all:
+                    updated = updated.replace(e_old, e_new)
+                    total_replacements += count
+                else:
+                    updated = updated.replace(e_old, e_new, 1)
+                    total_replacements += 1
+            target.write_text(updated, encoding="utf-8")
+            return (
+                f"Edited {rel}: applied {len(edits)} edit(s) "
+                f"({total_replacements} replacement(s))."
+            )
+
         if not old_text:
             return "Error: old_text must not be empty."
         count = content.count(old_text)
@@ -284,7 +343,6 @@ class SandboxIDE:
         updated = content.replace(old_text, new_text) if replace_all else content.replace(old_text, new_text, 1)
         target.write_text(updated, encoding="utf-8")
         replaced = count if replace_all else 1
-        rel = target.relative_to(self.workspace).as_posix()
         return f"Edited {rel}: replaced {replaced} occurrence(s)."
 
     def delete_file(self, path: str) -> str:
@@ -342,6 +400,17 @@ class SandboxIDE:
         if self._extra_path_bins:
             env["PATH"] = os.pathsep.join(self._extra_path_bins + [env.get("PATH", "")])
         env["PYTHONDONTWRITEBYTECODE"] = "1"
+        # P0.6b: ensure sandbox workspace packages shadow any editable-install .pth entries.
+        # P0.1: also prepend workspace/src so src/-layout editable installs are shadowed too.
+        pythonpath_parts: list[str] = []
+        src_dir = self.workspace / "src"
+        if src_dir.is_dir():
+            pythonpath_parts.append(str(src_dir))
+        pythonpath_parts.append(str(self.workspace))
+        existing_pythonpath = env.get("PYTHONPATH", "")
+        if existing_pythonpath:
+            pythonpath_parts.append(existing_pythonpath)
+        env["PYTHONPATH"] = os.pathsep.join(pythonpath_parts)
 
         proc = await asyncio.create_subprocess_shell(
             command,
@@ -392,6 +461,9 @@ class SandboxIDE:
 
         diff_chunks: list[str] = []
         file_contents: dict[str, str] = {}
+        stat_lines: list[str] = []
+        total_insertions = 0
+        total_deletions = 0
 
         for rel in created + modified + deleted:
             old_bytes = self._baseline.get(rel, b"")
@@ -420,12 +492,26 @@ class SandboxIDE:
                 header = f"diff --git a/{rel} b/{rel}\n"
                 diff_chunks.append(header + "".join(lines).rstrip("\n"))
 
+            # P0.1: compact git-stat-like summary line.
+            insertions = sum(1 for ln in lines if ln.startswith("+") and not ln.startswith("+++"))
+            deletions = sum(1 for ln in lines if ln.startswith("-") and not ln.startswith("---"))
+            total_insertions += insertions
+            total_deletions += deletions
+            stat_lines.append(f"{rel} | +{insertions} -{deletions}")
+
+        changed_count = len(created) + len(modified) + len(deleted)
+        stat_lines.append(
+            f"{changed_count} file(s) changed, {total_insertions} insertion(s)(+), "
+            f"{total_deletions} deletion(s)(-)"
+        )
+
         return SandboxDiff(
             created=created,
             modified=modified,
             deleted=deleted,
             unified_diff="\n\n".join(diff_chunks),
             file_contents=file_contents,
+            stat_summary="\n".join(stat_lines),
         )
 
     def baseline_hashes(self) -> dict[str, str]:
