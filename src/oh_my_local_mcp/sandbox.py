@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import difflib
 import fnmatch
+import hashlib
 import os
 import re
 import shutil
@@ -426,6 +427,15 @@ class SandboxIDE:
             unified_diff="\n\n".join(diff_chunks),
             file_contents=file_contents,
         )
+
+    def baseline_hashes(self) -> dict[str, str]:
+        """SHA-256 hashes of the baseline snapshot, keyed by workspace-relative path."""
+        return {rel: hashlib.sha256(raw).hexdigest() for rel, raw in self._baseline.items()}
+
+    def detach_temp_root(self) -> Path:
+        """Prevent cleanup() from deleting the temp root and return it (for staged runs)."""
+        self.keep_sandbox = True
+        return self._temp_root
 
     def cleanup(self) -> None:
         if not self.keep_sandbox and self._temp_root.exists():

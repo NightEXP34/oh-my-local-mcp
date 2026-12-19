@@ -4,20 +4,22 @@ An agentic local-LLM coding harness with a built-in sandboxed IDE, exposed over 
 
 `oh-my-local-mcp` lets a host AI harness (such as Antigravity CLI) act strictly as an orchestrator while delegating coding, refactoring, testing, large-file analysis, and vision work to any OpenAI-compatible local LLM engine (`llama.cpp`, `vLLM`, `Ollama`, `LM Studio`, and others).
 
-When the orchestrator calls `local_agent_run`, the local LLM works inside an isolated temporary sandbox (never mutating the real workspace), edits files, runs tests, fixes its own errors until it passes the Verification Gate, and hands back a `git apply`-compatible unified diff plus telemetry.
+When the orchestrator calls `local_agent_run`, the local LLM works inside an isolated temporary sandbox (never mutating the real workspace), edits files, runs tests, fixes its own errors until it passes the Verification Gate, and hands back a compact diff plus a `run_id`. The orchestrator then applies the verified files with `local_agent_apply(run_id)` or drops them with `local_agent_discard(run_id)`, so no frontier tokens are ever spent re-typing worker output.
 
 ```
 Host Harness / Antigravity CLI (Orchestrator)
         │  MCP (stdio)
         ▼
 oh-my-local-mcp (MCP Server)
-   ├── local_agent_run     --> Sandboxed IDE + Loop Guards + Verification Gate
-   ├── local_llm_chat      --> Disk file_paths + Vision image_paths + KV-cache sessions
-   ├── local_llm_benchmark --> TinyLeague JSON lookup + prompt calibration (cached 24h)
-   ├── local_llm_status    --> /health + /v1/models inspection
+   ├── local_agent_run       --> Sandboxed IDE + Loop Guards + Verification Gate
+   ├── local_agent_apply     --> Copy verified staged files into the workspace (SHA-256 conflict check)
+   ├── local_agent_discard   --> Drop staged runs and clean up temp sandboxes
+   ├── local_llm_chat        --> Disk file_paths + Vision image_paths + KV-cache sessions
+   ├── local_llm_benchmark   --> TinyLeague JSON lookup + prompt calibration (cached 24h)
+   ├── local_llm_status      --> /health + /v1/models inspection
    └── local_llm_clear_session
-        │  HTTP (OpenAI-compatible SSE streaming API)
-        ▼
+         │  HTTP (OpenAI-compatible SSE streaming API)
+         ▼
 Local LLM Engine (default: http://127.0.0.1:8080)
 ```
 
@@ -29,6 +31,10 @@ Local LLM Engine (default: http://127.0.0.1:8080)
 
 ## Core Capabilities
 
+- Zero-Double-Write: worker output reaches the workspace without the orchestrator rewriting anything.
+  - `write_mode="staged"` (default): the worker verifies its work in the sandbox, then returns a compact diff and a `run_id`. Review the diff and call `local_agent_apply(run_id)` to copy the verified files directly from the temp sandbox into the workspace (zero orchestrator rewrite tokens, with a SHA-256 conflict check against external edits), or call `local_agent_discard(run_id)` to drop them.
+  - `write_mode="direct"`: when the user authorizes it or when the orchestrator trusts the local model (recorded in `MODELS.md`), verified changes copy automatically into `workspace_path`, but only after the Verification Gate exits 0.
+  - `write_mode="readonly"`: diff-only dry run; nothing is written anywhere.
 - Isolated Sandboxed IDE: stages the repo into a temp directory (skipping `.git`, `node_modules`, `.venv`, `__pycache__`, `dist`, `build`), forwards `.venv/bin` and `node_modules/.bin` onto `PATH` read-only, enforces a strict path jail, and returns `diff --git` unified diffs.
 - Verification Gate and Guardrails: rejects `finish_task` if `verify_command` exits non-zero, catches repeated identical tool calls, streams SSE responses with a multi-scale text repetition loop guard (short/medium/long, with looser thresholds inside `reasoning`/`<think>` blocks to prevent false positives), and enforces hard output/reasoning character limits.
 - Orchestrator Token Savings: `local_llm_chat` reads `file_paths` straight from disk into the local engine's context window (e.g. 128k / 131072 or 256k / 262144 tokens), encodes `image_paths` for vision engines, and retains `session_id` history for KV-cache reuse.
@@ -42,7 +48,9 @@ Local LLM Engine (default: http://127.0.0.1:8080)
 | :--- | :--- |
 | `local_llm_status` | Inspect `/health`, loaded model, context length, vision, reasoning efforts, and active sessions. |
 | `local_llm_benchmark` | Look up baseline scores and prompting calibration from TinyLeague GitHub JSON (cached 24h). |
-| `local_agent_run` | Run an autonomous coding worker inside the sandboxed IDE; returns a verified unified diff. |
+| `local_agent_run` | Run an autonomous coding worker inside the sandboxed IDE; returns a verified diff and `run_id`. |
+| `local_agent_apply` | Copy a staged run's verified files into the workspace (SHA-256 conflict check, optional `force`). |
+| `local_agent_discard` | Discard one or all staged runs and delete their temp sandboxes. |
 | `local_llm_chat` | Direct delegation with disk `file_paths`, vision `image_paths`, and `session_id` KV-cache reuse. |
 | `local_llm_clear_session` | Clear one or all in-memory `local_llm_chat` sessions. |
 
@@ -63,11 +71,36 @@ Local LLM Engine (default: http://127.0.0.1:8080)
 
 ## Installation
 
-### Quick Setup with an AI Agent
+### Quick Setup with an AI Agent & Orchestrator Policy
 
 Paste this prompt into your AI coding agent (such as Antigravity CLI):
 
-> Install and configure `https://github.com/NightEXP34/oh-my-local-mcp` by following its README: clone and sync it, register the MCP server, install `SKILL.md`, add the always-on orchestrator rule to `~/.gemini/config/GEMINI.md`, and run first-time model initialization once my local LLM server is up.
+> Install and configure `https://github.com/NightEXP34/oh-my-local-mcp` by following its README: clone and sync it, register the MCP server, install `SKILL.md`, append the orchestrator rule below to your host harness's always-on instruction file (`~/.gemini/config/GEMINI.md`, `AGENTS.md`, `CLAUDE.md`, etc.), and run first-time model initialization once my local LLM server is up.
+
+Append the orchestrator rule to your host harness's always-on instruction/injection file (`~/.gemini/config/GEMINI.md`, `AGENTS.md`, `CLAUDE.md`, or the equivalent for your harness) so the harness always uses local workers whenever possible.
+
+```markdown
+## Orchestrator Rule (oh-my-local-mcp)
+
+- Act strictly as the orchestrator. Delegate code edits, refactors, test writing,
+  and large-file or vision analysis to `oh-my-local-mcp`.
+- Trust-first delegation (no pessimism): always give the local worker a fair chance
+  on any task it can reasonably handle. Trust is built from real runs and logged in
+  `MODELS.md`, never assumed away in advance.
+- Decompose larger tasks into clear, verifiable specs, each with a `verify_command`.
+- Zero-double-write efficiency: never rewrite worker-produced files with
+  `write_file`/`edit_file`. Review the compact diff (`include_full_files=false`) and
+  call `local_agent_apply(run_id)`, or use `write_mode="direct"` once the model has
+  earned trust in `MODELS.md` or the user authorizes it.
+- Keep planning, diff review, final integration, and git operations on yourself.
+- If `local_llm_status` fails or the local server is offline, do NOT silently run
+  solo. Ask the user first: if they start the local model (or let you start it),
+  stay in the orchestrator role; run solo only if the user explicitly asks you to.
+- On a new local model, run `local_llm_benchmark` and write an initial profile in
+  `~/.gemini/config/skills/oh-my-local-mcp/MODELS.md` (150-250 words target,
+  300-word hard cap per model). Update only when a session reveals new notable
+  behavior, and calibrate prompt detail to the model's tier.
+```
 
 ### Manual Setup (Antigravity CLI)
 
@@ -87,24 +120,7 @@ ln -s ~/Projects/oh-my-local-mcp/SKILL.md ~/.gemini/config/skills/oh-my-local-mc
 
 For other MCP clients, point `command` to `/path/to/oh-my-local-mcp/.venv/bin/oh-my-local-mcp` with `LOCAL_LLM_BASE_URL` in `env`.
 
-## Orchestrator Policy and Adaptive Calibration
-
-`SKILL.md` uses progressive disclosure in Antigravity CLI. To apply strict orchestration in every session, append this rule to `~/.gemini/config/GEMINI.md` (or project `AGENTS.md`):
-
-```markdown
-## Orchestrator Rule (oh-my-local-mcp)
-
-- Act strictly as the orchestrator. Delegate code edits, refactors, test writing,
-  and large-file or vision analysis to `oh-my-local-mcp`.
-- Keep planning, diff review, final integration, and git operations on yourself.
-- If `local_llm_status` fails or the local server is offline, do NOT silently run
-  solo. Ask the user first: if they start the local model (or let you start it),
-  stay in the orchestrator role; run solo only if the user explicitly asks you to.
-- On a new local model, run `local_llm_benchmark` and write an initial profile in
-  `~/.gemini/config/skills/oh-my-local-mcp/MODELS.md` (150-250 words target,
-  300-word hard cap per model). Update only when a session reveals new notable
-  behavior, and calibrate prompt detail to the model's tier.
-```
+## Adaptive Calibration
 
 How adaptive calibration works (full playbook in [SKILL.md](SKILL.md)):
 

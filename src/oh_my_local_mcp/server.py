@@ -18,8 +18,10 @@ from .client import (
 from .config import Settings
 from .harness import AgenticHarness
 from .skills import discover_available_skills, load_skills_prompt
+from .staging import StagedRunManager
 
 ReasoningEffort = Literal["none", "low", "medium", "high", "xhigh", "max"]
+WriteMode = Literal["staged", "direct", "readonly"]
 
 mcp = MCPServer(
     "oh-my-local-mcp",
@@ -29,13 +31,18 @@ mcp = MCPServer(
         "baseline capability scores and prompting calibration from TinyLeague JSON (CC BY 4.0), "
         "`local_agent_run` to delegate coding/refactoring/tests inside an isolated sandboxed IDE "
         "with a Verification Gate, and `local_llm_chat` for fast analysis, disk `file_paths`, "
-        "vision `image_paths`, or multi-turn `session_id` conversations."
+        "vision `image_paths`, or multi-turn `session_id` conversations. "
+        "Zero-Double-Write: worker file changes are staged, never rewritten by you. "
+        "Apply them with `local_agent_apply(run_id)` (or pass `write_mode='direct'` to "
+        "`local_agent_run` for automatic application after the Verification Gate passes), "
+        "and drop them with `local_agent_discard(run_id)` instead of rewriting worker-produced files."
     ),
 )
 
 _settings = Settings.from_env()
 _client = LocalLLMClient(_settings)
-_harness = AgenticHarness(_client)
+_staging = StagedRunManager()
+_harness = AgenticHarness(_client, staging_manager=_staging)
 _benchmarks = TinyLeagueClient(_settings)
 _sessions: dict[str, list[dict[str, Any]]] = {}
 
@@ -47,7 +54,7 @@ def _refresh_runtime() -> tuple[Settings, LocalLLMClient, AgenticHarness, TinyLe
     if current != _settings:
         _settings = current
         _client = LocalLLMClient(_settings)
-        _harness = AgenticHarness(_client)
+        _harness = AgenticHarness(_client, staging_manager=_staging)
         _benchmarks = TinyLeagueClient(_settings)
     return _settings, _client, _harness, _benchmarks
 
@@ -71,6 +78,7 @@ async def local_llm_status() -> str:
         "models": models,
         "available_skills": sorted(discover_available_skills(settings=settings).keys()),
         "active_sessions": {sid: len(msgs) for sid, msgs in _sessions.items()},
+        "staged_runs": _staging.list_staged(),
     }
     if models_error:
         payload["models_error"] = models_error
@@ -136,6 +144,7 @@ async def local_agent_run(
     include_full_files: bool = False,
     keep_sandbox: bool = False,
     skills: list[str] | None = None,
+    write_mode: WriteMode = "staged",
 ) -> str:
     """
     Run the local LLM as an autonomous coding worker inside an isolated sandboxed IDE.
@@ -160,6 +169,10 @@ async def local_agent_run(
         skills: Optional list of skill names (e.g. ['no-ai-slop']) or SKILL.md paths. The MCP server
             reads them directly from disk and injects them into the worker so the orchestrator does
             not waste context re-explaining skill rules.
+        write_mode: How worker file changes reach the real workspace (Zero-Double-Write):
+            'staged' (default) keeps changes in a staged run applied later via `local_agent_apply(run_id)`;
+            'direct' auto-applies changes into `workspace_path` when the Verification Gate passes;
+            'readonly' discards all changes and only returns the diff/report.
     """
     _, _, harness, _ = _refresh_runtime()
     try:
@@ -176,10 +189,54 @@ async def local_agent_run(
             keep_sandbox=keep_sandbox,
             include_full_files=include_full_files,
             skills=skills,
+            write_mode=write_mode,
         )
         return result.to_markdown()
     except Exception as exc:
         return f"## Local Agent Harness Error\n\nFailed to execute local agent task: {exc}"
+
+
+@mcp.tool()
+async def local_agent_apply(
+    run_id: str,
+    target_path: str | None = None,
+    force: bool = False,
+) -> str:
+    """
+    Apply a staged `local_agent_run` result into the real workspace (Zero-Double-Write).
+
+    Copies created/modified files from the staged sandbox into the workspace, removes deleted
+    files, and cleans up the temp sandbox. Refuses to overwrite files that changed externally
+    since the sandbox baseline unless `force=True`.
+
+    Args:
+        run_id: Staged run ID returned by `local_agent_run` (e.g. 'run_ab12cd34').
+        target_path: Optional destination directory (defaults to the run's original workspace_path).
+        force: If true, skip conflict detection and overwrite externally modified files.
+    """
+    res = _staging.apply(run_id, target_path=target_path, force=force)
+    payload = {
+        "run_id": res.run_id,
+        "ok": res.ok,
+        "target_path": str(res.target_path),
+        "applied_created": res.applied_created,
+        "applied_modified": res.applied_modified,
+        "applied_deleted": res.applied_deleted,
+        "conflicts": res.conflicts,
+        "message": res.message,
+    }
+    return json.dumps(payload, indent=2, ensure_ascii=False)
+
+
+@mcp.tool()
+async def local_agent_discard(run_id: str | None = None) -> str:
+    """
+    Discard staged `local_agent_run` result(s) and delete their temp sandbox directories.
+
+    Args:
+        run_id: Staged run ID to discard. If omitted, discards ALL staged runs.
+    """
+    return _staging.discard(run_id)
 
 
 @mcp.tool()

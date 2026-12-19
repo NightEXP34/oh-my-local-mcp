@@ -6,11 +6,15 @@ import json
 import re
 import time
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Literal
 
 from .client import LocalLLMClient
 from .sandbox import CommandResult, SandboxIDE
 from .skills import load_skills_prompt
+from .staging import StagedRunManager
+
+
+WriteMode = Literal["staged", "direct", "readonly"]
 
 
 IDE_TOOLS_SCHEMA: list[dict[str, Any]] = [
@@ -195,6 +199,10 @@ class HarnessResult:
     skills_loaded: list[str] = field(default_factory=list)
     skills_missing: list[str] = field(default_factory=list)
     trace: list[str] = field(default_factory=list)
+    write_mode: str = "staged"
+    run_id: str | None = None
+    applied_directly: bool = False
+    apply_message: str = ""
 
     def to_markdown(self) -> str:
         tok_per_s = (
@@ -216,6 +224,15 @@ class HarnessResult:
         ]
         if self.sandbox_path:
             lines.append(f"- **Sandbox Path (kept)**: `{self.sandbox_path}`")
+        lines.append(f"- **Write Mode**: `{self.write_mode}`")
+        if self.applied_directly:
+            lines.append(f"- **Applied Directly**: yes ({self.apply_message})")
+        elif self.run_id:
+            lines.append(f"- **Staged Run ID**: `{self.run_id}`")
+            lines.append(
+                f"Call `local_agent_apply(run_id='{self.run_id}')` to copy these changes into the "
+                "workspace without rewriting files."
+            )
         if self.skills_loaded:
             lines.append(f"- **Skills Loaded (worker-side)**: {', '.join(f'`{s}`' for s in self.skills_loaded)}")
         if self.skills_missing:
@@ -347,8 +364,9 @@ def _extract_tool_calls(message: dict[str, Any], turn: int) -> list[ParsedToolCa
 class AgenticHarness:
     """Runs an iterative tool-calling loop with a local LLM inside SandboxIDE."""
 
-    def __init__(self, client: LocalLLMClient) -> None:
+    def __init__(self, client: LocalLLMClient, staging_manager: StagedRunManager | None = None) -> None:
         self.client = client
+        self.staging_manager = staging_manager
 
     async def run(
         self,
@@ -365,6 +383,7 @@ class AgenticHarness:
         keep_sandbox: bool = False,
         include_full_files: bool = False,
         skills: list[str] | None = None,
+        write_mode: WriteMode = "staged",
     ) -> HarnessResult:
         settings = self.client.settings
         turns_limit = max(1, max_turns or settings.default_max_turns)
@@ -562,6 +581,55 @@ class AgenticHarness:
 
             diff = sandbox.compute_diff(include_full_files=include_full_files)
             elapsed = time.monotonic() - start_time
+
+            # Zero-Double-Write: stage sandbox changes instead of forcing the orchestrator
+            # to rewrite files itself.
+            has_changes = bool(diff.created or diff.modified or diff.deleted)
+            run_id: str | None = None
+            applied_directly = False
+            apply_message = ""
+
+            if (
+                write_mode == "direct"
+                and has_changes
+                and workspace_path
+                and status in ("verified_success", "completed")
+                and self.staging_manager is not None
+            ):
+                temp_root = sandbox.detach_temp_root()
+                staged = self.staging_manager.register(
+                    source_path=sandbox.source_path,
+                    temp_root=temp_root,
+                    workspace=sandbox.workspace,
+                    created=diff.created,
+                    modified=diff.modified,
+                    deleted=diff.deleted,
+                    baseline_hashes=sandbox.baseline_hashes(),
+                )
+                apply_res = self.staging_manager.apply(staged.run_id)
+                if apply_res.ok:
+                    applied_directly = True
+                    apply_message = apply_res.message
+                else:
+                    # Keep the run registered so the orchestrator can inspect or force-apply.
+                    run_id = staged.run_id
+                    apply_message = apply_res.message
+            elif (
+                write_mode == "staged" or (write_mode == "direct" and not applied_directly)
+            ) and has_changes and self.staging_manager is not None:
+                temp_root = sandbox.detach_temp_root()
+                staged = self.staging_manager.register(
+                    source_path=sandbox.source_path,
+                    temp_root=temp_root,
+                    workspace=sandbox.workspace,
+                    created=diff.created,
+                    modified=diff.modified,
+                    deleted=diff.deleted,
+                    baseline_hashes=sandbox.baseline_hashes(),
+                )
+                run_id = staged.run_id
+            # Else (readonly / no changes / no staging manager): finally: sandbox.cleanup() removes it.
+
             return HarnessResult(
                 status=status,
                 model=resolved_model,
@@ -585,6 +653,10 @@ class AgenticHarness:
                 skills_loaded=skills_loaded,
                 skills_missing=skills_missing,
                 trace=trace,
+                write_mode=write_mode,
+                run_id=run_id,
+                applied_directly=applied_directly,
+                apply_message=apply_message,
             )
         finally:
             sandbox.cleanup()

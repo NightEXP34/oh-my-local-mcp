@@ -11,7 +11,9 @@ description: >-
 
 You are the orchestrator: architect, planner, reviewer, and final integrator. The user runs a local LLM exposed through `oh-my-local-mcp`:
 
-- `local_agent_run`: sandboxed IDE agentic loop with 8 IDE tools, loop detector, Verification Gate, worker-side `skills` loader, and `diff --git` output.
+- `local_agent_run`: sandboxed IDE agentic loop with 8 IDE tools, loop detector, Verification Gate, worker-side `skills` loader, and `diff --git` output. Supports `write_mode`: `staged` (default), `direct`, or `readonly`.
+- `local_agent_apply`: copy a staged run's verified files into the real workspace by `run_id`, with a SHA-256 conflict check against external edits (optional `force=True` to override).
+- `local_agent_discard`: drop one or all staged runs and delete their temp sandboxes.
 - `local_llm_chat`: direct delegation with disk-backed `file_paths`, worker-side `skills`, vision `image_paths`, and `session_id` KV-cache reuse.
 - `local_llm_benchmark`: cached TinyLeague GitHub JSON lookup (`nunodonato/tinyleague`, CC BY 4.0) with quant-to-base matching and prompting calibration.
 - `local_llm_status` and `local_llm_clear_session`: health inspection and session cleanup.
@@ -24,6 +26,22 @@ Offline rule: if `local_llm_status` fails or the local LLM server is not running
 
 1. If the user starts the local model server, or gives you permission to start it, stay in the orchestrator role and continue delegating to `oh-my-local-mcp`.
 2. Only if the user explicitly instructs you to do the task directly without workers may you run solo.
+
+---
+
+## Zero-Double-Write Workflow
+
+Never re-type files the worker already wrote. Worker output reaches the workspace through one of three `write_mode` paths:
+
+1. `write_mode="staged"` (default): the worker verifies in the sandbox and returns a compact diff plus a `run_id`. Review the diff, then call `local_agent_apply(run_id)` to copy the verified files directly from the temp sandbox into the workspace (zero orchestrator rewrite tokens, with a SHA-256 conflict check that aborts if a file changed externally since the sandbox baseline), or call `local_agent_discard(run_id)` to drop the run.
+2. `write_mode="direct"`: verified changes copy automatically into `workspace_path`, but only after the Verification Gate exits 0. Use it when the user authorizes it or when `MODELS.md` records that the model has earned trust from real runs.
+3. `write_mode="readonly"`: diff-only dry run; nothing is written.
+
+Prefer `include_full_files=false` plus `local_agent_apply(run_id)` for the cheapest review loop. Never rewrite worker-produced files with `write_file` or `edit_file`; that spends frontier output tokens duplicating work the local worker already did and verified.
+
+## Trust-First Delegation (No Pessimism)
+
+Never be pessimistic about the local worker. Give it a chance on any task it can reasonably handle, with a clear, scoped spec and a `verify_command` that proves the result. Trust is built from real runs and logged in `MODELS.md`, not assumed away in advance. When the user allows it, or when the model has earned trust in `MODELS.md`, use `write_mode="direct"`; otherwise review the compact diff and apply with `local_agent_apply(run_id)`. Either way, never waste frontier output tokens re-typing files the worker already wrote.
 
 ---
 
@@ -55,7 +73,7 @@ Best practices for `local_agent_run`:
 - Always pass a concrete `verify_command` when available. The Verification Gate rejects premature `finish_task` calls until the command exits `0`.
 - Pass relevant skill names from the host harness via `skills=[...]` (for example `skills=["no-ai-slop"]` or any skill stored in `~/.gemini/config/skills/`, `~/.claude/skills/`, or `.agents/skills/`) instead of reading and re-explaining the skill in your prompt. Check `available_skills` in `local_llm_status()` to see what skills the worker can load directly from disk.
 - For large repositories, pass `include_paths` (only relevant subdirectories or files) so staging stays fast.
-- Review the returned unified diff and Verification Gate output before applying changes to the real workspace. Never apply blindly.
+- Review the returned unified diff and Verification Gate output, then apply changes with `local_agent_apply(run_id)` (or `write_mode="direct"` when trusted or user-authorized). Never apply blindly.
 - Set `include_full_files=true` when generating brand-new files from scratch (`workspace_path=None`).
 
 ### 2. Use `local_llm_chat` (Fast Direct Worker) for:

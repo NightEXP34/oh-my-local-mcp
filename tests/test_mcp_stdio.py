@@ -43,6 +43,8 @@ async def test_mcp_stdio_handshake_and_tools() -> None:
                     "local_llm_status",
                     "local_llm_benchmark",
                     "local_agent_run",
+                    "local_agent_apply",
+                    "local_agent_discard",
                     "local_llm_chat",
                     "local_llm_clear_session",
                 }
