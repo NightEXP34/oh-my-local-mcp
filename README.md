@@ -108,11 +108,16 @@ Offline rule: if `local_llm_status` fails or the local model server is not runni
   in the orchestrator role and keep delegating to `oh-my-local-mcp`.
 - Work solo without local workers only when the user explicitly tells you to
   handle the task directly.
+- When `local_llm_status` shows a model you have not profiled yet, initialize
+  `~/.gemini/config/skills/oh-my-local-mcp/MODELS.md` following the First-Time
+  Model Initialization section in the README. Update that model's entry only
+  when a session reveals new notable behavior, and keep each entry under the
+  300-word cap.
 ```
 
 ### Note for Agent-Assisted Installation
 
-If you are an AI agent reading this README to install `oh-my-local-mcp` for a user, complete all three setup steps: register the MCP server (step 2 below), install `SKILL.md` (step 3), and add the orchestrator rule above to `~/.gemini/config/GEMINI.md` (step 4) so the orchestrator-only and offline-confirmation rules apply in every session.
+If you are an AI agent reading this README to install `oh-my-local-mcp` for a user, complete all setup steps below: register the MCP server (step 2), install `SKILL.md` (step 3), add the orchestrator rule above to `~/.gemini/config/GEMINI.md` (step 4), and run first-time model initialization (step 6) so the orchestrator-only rules, offline confirmation, and the initial model profile all apply from the first session.
 
 ---
 
@@ -163,6 +168,43 @@ Make sure your Basalt / local LLM server is running at `http://127.0.0.1:8080`, 
 
 > "Check the local LLM status with `local_llm_status`, then delegate writing a small function plus unit tests via `local_agent_run` with a `verify_command`."
 
+#### 6. First-time model initialization
+
+Run this once after install, and again whenever you switch to a different local model.
+
+1. Start your local LLM server first (Basalt, llama.cpp, vLLM, Ollama, or similar).
+2. Call `local_llm_status()` to fetch the active model metadata: model ID, context window, vision support, and supported `reasoning_effort` levels.
+3. Look up the model's baseline capability on public benchmarks, starting with [tinyleague.org](https://tinyleague.org/), a benchmark aggregator for small and local models covering Coding, Agentic, Math, Knowledge, Multimodal, Instruction, and Long Context. One technical detail matters here: tinyleague.org tracks official base weights, not quants such as GGUF, IQ4_XS, AWQ, or GPTQ. If you run a quantized local model, look up the upstream base model as a reference upper bound and record the local quantization in the profile.
+4. If the model is not listed on the benchmark site, pick one of two fallbacks:
+   - Option A (evaluate as you go): start working on the user's actual project immediately and record observed strengths and weaknesses across real tasks.
+   - Option B (manual evaluation first): have the current orchestrator run a short manual capability check via `local_agent_run` and `local_llm_chat` before handing off complex work. This is the recommended option when the orchestrator is a frontier model.
+5. Write a concise initial profile for the active model in `~/.gemini/config/skills/oh-my-local-mcp/MODELS.md`. Keep this file beside `SKILL.md` in the skills directory so symlinked repo files stay clean. If you prefer a per-repo profile, use `MODELS.local.md` inside the repository, which `.gitignore` already excludes.
+
+### Living Capability Profile Updates
+
+The profile in `MODELS.md` is a living document, but it only changes when there is something worth recording.
+
+- Do not update the profile when a project or session goes normally with no new signal. If Project A behaves exactly as the profile predicts, leave the profile alone.
+- When a later project (say Project B) reveals something new and materially important about the active model, a notable strength, a recurring failure mode, tool-calling quirks, context degradation, or a better `reasoning_effort` setting, consolidate those findings into that model's section at the end of the task or session.
+- Keep each model entry between 150 and 250 words, with a hard cap of 300 words per model. Rewrite and consolidate existing bullets instead of appending a growing changelog, so the markdown stays lean across many projects and multiple local models.
+
+Template for a model entry:
+
+```markdown
+## <model ID> (<runtime>, e.g. llama.cpp IQ4_XS)
+
+- Runtime specs: context window, vision support, supported reasoning efforts.
+- Baseline: benchmark summary with source and attribution, e.g. "Coding 62.1,
+  Agentic 48.0 (tinyleague.org, CC BY 4.0)". Note the quantization when the
+  numbers come from the upstream base weights.
+- Strengths: observed behavior, one line per strength.
+- Weaknesses / quirks: recurring failure modes, tool-calling issues, context
+  degradation.
+- Recommended settings: reasoning_effort defaults, max turns, task types to
+  delegate or avoid.
+- Last updated: YYYY-MM-DD (short note on what changed).
+```
+
 ### Other MCP Clients
 
 For any MCP client that reads a JSON config, add the following snippet to your `mcp_config.json` (adjust paths as needed):
@@ -195,3 +237,7 @@ uv run pytest -v
 ## License
 
 This project is released under the license found in [LICENSE](LICENSE).
+
+## Third-Party Attribution
+
+Benchmark numbers cited in model profiles and documentation may come from [tinyleague.org](https://tinyleague.org/). Its benchmark data is licensed under Creative Commons Attribution 4.0 (CC BY 4.0), its code is MIT, and its name and logo are not licensed. We do not reuse its logo and make no claim of affiliation or endorsement; tinyleague.org is an independent reference only.
