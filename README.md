@@ -4,30 +4,36 @@ An agentic local-LLM coding harness with a built-in sandboxed IDE, exposed over 
 
 `oh-my-local-mcp` lets a host AI harness (such as Antigravity CLI) act strictly as an orchestrator while delegating coding, refactoring, testing, large-file analysis, and vision work to any OpenAI-compatible local LLM engine (`llama.cpp`, `vLLM`, `Ollama`, `LM Studio`, and others).
 
-When the orchestrator delegates a coding task to `local_agent_run`, the local LLM works inside an isolated temporary sandbox (never mutating the real workspace), edits files, runs tests, fixes its own errors until it passes the Verification Gate, and hands back a `git apply`-compatible unified diff plus telemetry.
+When the orchestrator calls `local_agent_run`, the local LLM works inside an isolated temporary sandbox (never mutating the real workspace), edits files, runs tests, fixes its own errors until it passes the Verification Gate, and hands back a `git apply`-compatible unified diff plus telemetry.
 
 ```
 Host Harness / Antigravity CLI (Orchestrator)
         │  MCP (stdio)
         ▼
 oh-my-local-mcp (MCP Server)
-   ├── local_agent_run     --> Sandboxed IDE + Loop Detector + Verification Gate
+   ├── local_agent_run     --> Sandboxed IDE + Loop Guards + Verification Gate
    ├── local_llm_chat      --> Disk file_paths + Vision image_paths + KV-cache sessions
-   ├── local_llm_benchmark --> TinyLeague JSON lookup + prompt calibration (cached)
+   ├── local_llm_benchmark --> TinyLeague JSON lookup + prompt calibration (cached 24h)
    ├── local_llm_status    --> /health + /v1/models inspection
    └── local_llm_clear_session
-        │  HTTP (OpenAI-compatible API)
+        │  HTTP (OpenAI-compatible SSE streaming API)
         ▼
 Local LLM Engine (default: http://127.0.0.1:8080)
 ```
 
+## Benchmarks
+
+45 live runs (3 uniform trials x 3 tasks x 5 systems) on the same local model and endpoint, verified automatically with `node --check` (Tasks 1 & 2) and 14 hidden `pytest` tests (Task 3). Full tables, honest tradeoffs, raw JSON, and playable HTML samples are in [benchmarks/BENCHMARK.md](benchmarks/BENCHMARK.md).
+
+![Head-to-Head Local LLM MCP Benchmark](benchmarks/benchmark_chart.png)
+
 ## Core Capabilities
 
 - Isolated Sandboxed IDE: stages the repo into a temp directory (skipping `.git`, `node_modules`, `.venv`, `__pycache__`, `dist`, `build`), forwards `.venv/bin` and `node_modules/.bin` onto `PATH` read-only, enforces a strict path jail, and returns `diff --git` unified diffs.
-- Verification Gate and Anti-Overthinking Guardrails: rejects `finish_task` if `verify_command` exits non-zero, catches repeated identical tool calls via a loop detector, and reports `reasoning_tokens` and `tok/s` so the orchestrator can spot overthinking and tune `reasoning_effort`.
+- Verification Gate and Guardrails: rejects `finish_task` if `verify_command` exits non-zero, catches repeated identical tool calls, streams SSE responses with a multi-scale text repetition loop guard (short/medium/long, with looser thresholds inside `reasoning`/`<think>` blocks to prevent false positives), and enforces hard output/reasoning character limits.
 - Orchestrator Token Savings: `local_llm_chat` reads `file_paths` straight from disk into the local engine's context window (e.g. 128k / 131072 or 256k / 262144 tokens), encodes `image_paths` for vision engines, and retains `session_id` history for KV-cache reuse.
-- Grounded Model Profiling: `local_llm_benchmark` pulls `models.json` and `scores.json` from [nunodonato/tinyleague](https://github.com/nunodonato/tinyleague) (cached locally for 24h), maps quantized names to base weights, and returns prompting calibration hints.
-- Broad Compatibility: auto-detects the active model from `/v1/models`, supports native OpenAI `tool_calls` plus Qwen `<tool_call>` XML fallback, and drops `reasoning_effort` automatically if a server rejects it.
+- Grounded Model Profiling: `local_llm_benchmark` pulls `models.json` and `scores.json` from [nunodonato/tinyleague](https://github.com/nunodonato/tinyleague) (cached 24h), maps quantized names to base weights, and returns prompting calibration hints.
+- Broad Compatibility: auto-detects the active model from `/v1/models`, supports native OpenAI `tool_calls` plus Qwen `<tool_call>` XML fallback, and drops unsupported fields (`reasoning_effort`, `stream_options`) automatically.
 
 ## Tools
 
@@ -50,6 +56,8 @@ Local LLM Engine (default: http://127.0.0.1:8080)
 | `LOCAL_LLM_REASONING_EFFORT` | `medium` | Default `reasoning_effort` for `local_agent_run` |
 | `LOCAL_LLM_MAX_TURNS` | `14` | Default max tool-calling turns |
 | `LOCAL_LLM_CMD_TIMEOUT` | `45` | Default sandbox `run_command` timeout (seconds) |
+| `LOCAL_LLM_MAX_OUTPUT_CHARS` | `32000` | Hard streaming character cap on assistant output |
+| `LOCAL_LLM_MAX_REASONING_CHARS` | `24000` | Hard streaming character cap on reasoning blocks |
 
 ## Installation
 
@@ -66,13 +74,11 @@ git clone https://github.com/NightEXP34/oh-my-local-mcp.git ~/Projects/oh-my-loc
 cd ~/Projects/oh-my-local-mcp
 uv sync
 
-# Register MCP server (stored in ~/.gemini/config/mcp_config.json)
 agy mcp add \
   --env LOCAL_LLM_BASE_URL=http://127.0.0.1:8080 \
   --env LOCAL_LLM_TIMEOUT=300 \
   oh-my-local-mcp ~/Projects/oh-my-local-mcp/.venv/bin/oh-my-local-mcp
 
-# Install the orchestrator skill
 mkdir -p ~/.gemini/config/skills/oh-my-local-mcp
 ln -s ~/Projects/oh-my-local-mcp/SKILL.md ~/.gemini/config/skills/oh-my-local-mcp/SKILL.md
 ```
@@ -100,7 +106,7 @@ For other MCP clients, point `command` to `/path/to/oh-my-local-mcp/.venv/bin/oh
 
 How adaptive calibration works (full playbook in [SKILL.md](SKILL.md)):
 
-- First-time init: start the local engine, call `local_llm_status` and `local_llm_benchmark` (which fetches TinyLeague's JSON and maps quants to base weights). If a model is unlisted, either evaluate as you go or run a short manual probe first (recommended for frontier orchestrators).
+- First-time init: start the local engine, call `local_llm_status` and `local_llm_benchmark`. If a model is unlisted, either evaluate as you go or run a short manual probe first (recommended for frontier orchestrators).
 - Prompt detail by capability: for strong, high-scoring models, keep task briefs short to save orchestrator tokens. For smaller models (under 12B), over-explain once upfront (exact paths, signatures, edge cases) instead of burning retries, unless `MODELS.md` explicitly marks `"this little model is capable"`.
 - Anti-overthinking: watch `reasoning_tokens` and turn counts in `local_agent_run` output; step down `reasoning_effort` when a model spends too many reasoning tokens on simple work, and record the better default in `MODELS.md`.
 

@@ -188,6 +188,7 @@ class HarnessResult:
     completion_tokens: int
     reasoning_tokens: int
     repeated_calls_caught: int
+    text_loops_caught: int
     elapsed_seconds: float
     sandbox_path: str | None
     trace: list[str] = field(default_factory=list)
@@ -227,6 +228,10 @@ class HarnessResult:
         if self.repeated_calls_caught > 0:
             efficiency_notes.append(
                 f"Loop detector intervened {self.repeated_calls_caught} time(s) on repeated tool calls."
+            )
+        if self.text_loops_caught > 0:
+            efficiency_notes.append(
+                f"Text loop guard / output limiter intervened {self.text_loops_caught} time(s)."
             )
         if efficiency_notes:
             lines.append("- **Efficiency Notes**: " + " ".join(efficiency_notes))
@@ -373,6 +378,7 @@ class AgenticHarness:
         reasoning_tokens = 0
         tool_calls_count = 0
         repeated_calls_caught = 0
+        text_loops_caught = 0
         turns_used = 0
         final_summary = ""
         final_verification_notes = ""
@@ -419,6 +425,10 @@ class AgenticHarness:
                 choice = response["choices"][0]
                 assistant_msg = choice.get("message") or {}
                 reasoning_tokens += _extract_reasoning_tokens(response, assistant_msg)
+                guard_info = response.get("_oh_my_local_guard")
+                if guard_info:
+                    text_loops_caught += 1
+                    trace.append(f"turn {turn}: text_loop_guard({guard_info['kind']}: {guard_info['detail']})")
                 tool_calls = _extract_tool_calls(assistant_msg, turn)
 
                 # Append assistant message preserving native tool_calls if present.
@@ -431,6 +441,18 @@ class AgenticHarness:
                 messages.append(stored_msg)
 
                 if not tool_calls:
+                    # If the text loop guard aborted the turn before a tool call, nudge the worker to recover.
+                    if guard_info and turn < turns_limit:
+                        messages.append(
+                            {
+                                "role": "user",
+                                "content": (
+                                    f"[Guard notice] Your previous output was stopped early ({guard_info['detail']}). "
+                                    "Do not repeat text. Use the IDE tools concisely or call `finish_task`."
+                                ),
+                            }
+                        )
+                        continue
                     # Model responded with plain text instead of calling finish_task.
                     text = (assistant_msg.get("content") or "").strip()
                     if verify_command:
@@ -540,6 +562,7 @@ class AgenticHarness:
                 completion_tokens=completion_tokens,
                 reasoning_tokens=reasoning_tokens,
                 repeated_calls_caught=repeated_calls_caught,
+                text_loops_caught=text_loops_caught,
                 elapsed_seconds=elapsed,
                 sandbox_path=str(sandbox.workspace) if keep_sandbox else None,
                 trace=trace,

@@ -120,6 +120,8 @@ def _make_settings(bench_url: str, cache_dir: Path) -> Settings:
         default_command_timeout=15,
         max_file_bytes=512_000,
         max_tool_output_chars=12_000,
+        max_output_chars=32_000,
+        max_reasoning_chars=24_000,
         benchmark_base_url=bench_url,
         cache_dir=str(cache_dir),
     )

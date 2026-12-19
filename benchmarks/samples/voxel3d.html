@@ -1,0 +1,461 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Voxel Builder 3D</title>
+<style>
+  :root {
+    --bg: #0B1120;
+    --panel: #111a2e;
+    --panel2: #16213a;
+    --aqua: #38BDF8;
+    --aqua2: #4FD1E5;
+    --text: #cbd5e1;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body {
+    height: 100%;
+    background: var(--bg);
+    color: var(--text);
+    font-family: "Segoe UI", system-ui, sans-serif;
+    overflow: hidden;
+  }
+  #app { display: flex; height: 100%; }
+  #sidebar {
+    width: 240px;
+    min-width: 240px;
+    background: var(--panel);
+    border-right: 1px solid #1e293b;
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    overflow-y: auto;
+  }
+  h1 {
+    font-size: 18px;
+    color: var(--aqua);
+    letter-spacing: 1px;
+  }
+  h1 span { color: var(--aqua2); }
+  .group {
+    background: var(--panel2);
+    border: 1px solid #1e293b;
+    border-radius: 8px;
+    padding: 10px;
+  }
+  .group h2 {
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 1.5px;
+    color: #64748b;
+    margin-bottom: 8px;
+  }
+  button {
+    background: #1e293b;
+    color: var(--text);
+    border: 1px solid #334155;
+    border-radius: 6px;
+    padding: 7px 10px;
+    font-size: 13px;
+    cursor: pointer;
+    transition: all .15s;
+  }
+  button:hover { border-color: var(--aqua); color: var(--aqua); }
+  button.primary {
+    background: linear-gradient(135deg, #0ea5e9, #38BDF8);
+    color: #06202e;
+    font-weight: 600;
+    border: none;
+  }
+  button.primary:hover { filter: brightness(1.15); color: #06202e; }
+  button.danger:hover { border-color: #f4729a; color: #f4729a; }
+  .btnrow { display: flex; gap: 6px; flex-wrap: wrap; }
+  .btnrow button { flex: 1; }
+  .palette { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; }
+  .swatch {
+    width: 100%;
+    aspect-ratio: 1;
+    border-radius: 6px;
+    border: 2px solid transparent;
+    cursor: pointer;
+    transition: transform .1s;
+  }
+  .swatch:hover { transform: scale(1.1); }
+  .swatch.active { border-color: #fff; box-shadow: 0 0 8px var(--aqua); }
+  #count {
+    font-size: 26px;
+    color: var(--aqua2);
+    font-weight: 700;
+    text-align: center;
+  }
+  #countLabel { font-size: 11px; text-align: center; color: #64748b; text-transform: uppercase; letter-spacing: 1px; }
+  #hint { font-size: 11px; color: #64748b; line-height: 1.5; }
+  #stage { flex: 1; position: relative; }
+  canvas { display: block; width: 100%; height: 100%; cursor: grab; }
+  canvas.dragging { cursor: grabbing; }
+  #hud {
+    position: absolute;
+    top: 12px;
+    right: 12px;
+    background: rgba(17,26,46,.85);
+    border: 1px solid #1e293b;
+    border-radius: 8px;
+    padding: 8px 14px;
+    font-size: 13px;
+    pointer-events: none;
+  }
+  #hud b { color: var(--aqua2); }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="sidebar">
+    <h1>VOXEL<span>BUILDER</span> 3D</h1>
+
+    <div class="group">
+      <div id="count">0</div>
+      <div id="countLabel">Voxels Placed</div>
+    </div>
+
+    <div class="group">
+      <h2>Color Palette</h2>
+      <div class="palette" id="palette"></div>
+    </div>
+
+    <div class="group">
+      <h2>Build</h2>
+      <div class="btnrow">
+        <button class="primary" id="addBtn">＋ Add Voxel</button>
+      </div>
+      <div class="btnrow" style="margin-top:6px;">
+        <button class="danger" id="removeBtn">✕ Remove Voxel</button>
+      </div>
+      <div id="hint">Click a face on a cube to attach a new voxel. Click a cube in Remove mode to delete it.</div>
+    </div>
+
+    <div class="group">
+      <h2>Camera</h2>
+      <div class="btnrow">
+        <button id="rotL">⟲</button>
+        <button id="rotR">⟳</button>
+        <button id="rotU">▲</button>
+        <button id="rotD">▼</button>
+      </div>
+      <div class="btnrow" style="margin-top:6px;">
+        <button id="zoomIn">Zoom +</button>
+        <button id="zoomOut">Zoom −</button>
+      </div>
+      <div id="hint" style="margin-top:6px;">Drag on canvas to orbit. Scroll to zoom.</div>
+    </div>
+
+    <div class="group">
+      <h2>Scene</h2>
+      <div class="btnrow">
+        <button id="starterBtn">Starter Build</button>
+        <button class="danger" id="clearBtn">Clear / Reset</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="stage">
+    <canvas id="canvas"></canvas>
+    <div id="hud">Mode: <b id="modeLabel">Add</b> · Voxels: <b id="hudCount">0</b></div>
+  </div>
+</div>
+
+<script>
+"use strict";
+
+// ---------- State ----------
+const COLORS = ["#38bdf8", "#6088e8", "#9b8cff", "#f4729a", "#f5c26b"];
+let voxels = [];            // {x,y,z,color}
+let selectedColor = COLORS[0];
+let mode = "add";           // "add" | "remove"
+let yaw = 0.7, pitch = 0.5;
+let zoom = 26;
+let dragging = false, moved = false, lastX = 0, lastY = 0;
+
+const canvas = document.getElementById("canvas");
+const ctx = canvas.getContext("2d");
+
+// ---------- Palette UI ----------
+const paletteEl = document.getElementById("palette");
+COLORS.forEach((c, i) => {
+  const b = document.createElement("div");
+  b.className = "swatch" + (i === 0 ? " active" : "");
+  b.style.background = c;
+  b.title = c;
+  b.addEventListener("click", () => {
+    selectedColor = c;
+    document.querySelectorAll(".swatch").forEach(s => s.classList.remove("active"));
+    b.classList.add("active");
+  });
+  paletteEl.appendChild(b);
+});
+
+// ---------- Starter structure (12 cubes) ----------
+function buildStarter() {
+  voxels = [];
+  const put = (x, y, z, c) => voxels.push({ x, y, z, color: c });
+  // 3x3 base platform
+  for (let x = -1; x <= 1; x++)
+    for (let z = -1; z <= 1; z++)
+      put(x, 0, z, "#6088e8");
+  // tower
+  put(0, 1, 0, "#38bdf8");
+  put(0, 2, 0, "#9b8cff");
+  put(0, 3, 0, "#f4729a");
+  // side accents
+  put(2, 0, 0, "#f5c26b");
+  put(-2, 0, 0, "#f5c26b");
+  updateCount();
+}
+
+function updateCount() {
+  document.getElementById("count").textContent = voxels.length;
+  document.getElementById("hudCount").textContent = voxels.length;
+}
+
+// ---------- 3D math (Canvas 2D projection) ----------
+function rotate(p) {
+  const cy = Math.cos(yaw), sy = Math.sin(yaw);
+  const cp = Math.cos(pitch), sp = Math.sin(pitch);
+  // yaw around Y axis
+  let x = p.x * cy - p.z * sy;
+  let z = p.x * sy + p.z * cy;
+  let y = p.y;
+  // pitch around X axis
+  const y2 = y * cp - z * sp;
+  const z2 = y * sp + z * cp;
+  return { x, y: y2, z: z2 };
+}
+
+function project(p) {
+  const r = rotate(p);
+  const d = 14; // camera distance
+  const s = zoom * d / (d + r.z);
+  return {
+    x: canvas.width / 2 + r.x * s,
+    y: canvas.height / 2 - r.y * s,
+    z: r.z
+  };
+}
+
+// Cube face definitions: 4 corner indices + normal
+const FACES = [
+  { n: [0, 1, 0],  c: [[-1,1,-1],[1,1,-1],[1,1,1],[-1,1,1]] },   // top
+  { n: [0, -1, 0], c: [[-1,-1,-1],[1,-1,-1],[1,-1,1],[-1,-1,1]] }, // bottom
+  { n: [0, 0, 1],  c: [[-1,-1,1],[1,-1,1],[1,1,1],[-1,1,1]] },   // front
+  { n: [0, 0, -1], c: [[-1,-1,-1],[1,-1,-1],[1,1,-1],[-1,1,-1]] }, // back
+  { n: [1, 0, 0],  c: [[1,-1,-1],[1,-1,1],[1,1,1],[1,1,-1]] },   // right
+  { n: [-1, 0, 0], c: [[-1,-1,-1],[-1,-1,1],[-1,1,1],[-1,1,-1]] } // left
+];
+
+function shade(hex, f) {
+  const n = parseInt(hex.slice(1), 16);
+  const r = Math.min(255, Math.max(0, Math.round(((n >> 16) & 255) * f)));
+  const g = Math.min(255, Math.max(0, Math.round(((n >> 8) & 255) * f)));
+  const b = Math.min(255, Math.max(0, Math.round((n & 255) * f)));
+  return "rgb(" + r + "," + g + "," + b + ")";
+}
+
+// ---------- Render ----------
+function render() {
+  const w = canvas.width, h = canvas.height;
+  // background gradient
+  const grad = ctx.createLinearGradient(0, 0, 0, h);
+  grad.addColorStop(0, "#0B1120");
+  grad.addColorStop(1, "#0f1a33");
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, w, h);
+
+  // ground grid
+  ctx.strokeStyle = "rgba(56,189,248,0.12)";
+  ctx.lineWidth = 1;
+  for (let i = -6; i <= 6; i++) {
+    const a = project({ x: i, y: -0.5, z: -6 });
+    const b = project({ x: i, y: -0.5, z: 6 });
+    ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+    const c = project({ x: -6, y: -0.5, z: i });
+    const d = project({ x: 6, y: -0.5, z: i });
+    ctx.beginPath(); ctx.moveTo(c.x, c.y); ctx.lineTo(d.x, d.y); ctx.stroke();
+  }
+
+  // collect visible faces with depth
+  const faces = [];
+  const light = { x: 0.4, y: 0.85, z: 0.35 };
+  const ln = Math.hypot(light.x, light.y, light.z);
+  light.x /= ln; light.y /= ln; light.z /= ln;
+
+  for (const v of voxels) {
+    for (const f of FACES) {
+      // backface culling: face normal in view space must point toward camera
+      const nr = rotate({ x: f.n[0], y: f.n[1], z: f.n[2] });
+      if (nr.z >= 0) continue; // camera looks down -z... visible if rotated normal z < 0
+      const pts = f.c.map(cn => project({
+        x: v.x + cn[0] * 0.5,
+        y: v.y + cn[1] * 0.5,
+        z: v.z + cn[2] * 0.5
+      }));
+      const depth = (pts[0].z + pts[1].z + pts[2].z + pts[3].z) / 4;
+      // lighting from face normal (world space)
+      const dot = Math.max(0, f.n[0] * light.x + f.n[1] * light.y + f.n[2] * light.z);
+      const bright = 0.45 + 0.55 * dot;
+      faces.push({ pts, depth, color: v.color, bright, voxel: v, normal: f.n });
+    }
+  }
+
+  // painter's algorithm: far first
+  faces.sort((a, b) => b.depth - a.depth);
+
+  for (const f of faces) {
+    ctx.beginPath();
+    ctx.moveTo(f.pts[0].x, f.pts[0].y);
+    ctx.lineTo(f.pts[1].x, f.pts[1].y);
+    ctx.lineTo(f.pts[2].x, f.pts[2].y);
+    ctx.lineTo(f.pts[3].x, f.pts[3].y);
+    ctx.closePath();
+    ctx.fillStyle = shade(f.color, f.bright);
+    ctx.fill();
+    ctx.strokeStyle = "rgba(11,17,32,0.6)";
+    ctx.lineWidth = 1;
+    ctx.stroke();
+  }
+}
+
+// ---------- Picking (ray-cast against voxel AABBs in view space) ----------
+function pick(mx, my) {
+  // Build a ray from screen point through scene using inverse projection.
+  // We test each voxel by projecting its center and checking screen-space
+  // containment of its faces, choosing the nearest by depth.
+  let best = null;
+  for (const v of voxels) {
+    for (const f of FACES) {
+      const nr = rotate({ x: f.n[0], y: f.n[1], z: f.n[2] });
+      if (nr.z >= 0) continue;
+      const pts = f.c.map(cn => project({
+        x: v.x + cn[0] * 0.5,
+        y: v.y + cn[1] * 0.5,
+        z: v.z + cn[2] * 0.5
+      }));
+      if (pointInPoly(mx, my, pts)) {
+        const depth = (pts[0].z + pts[1].z + pts[2].z + pts[3].z) / 4;
+        if (!best || depth < best.depth) {
+          best = { depth, voxel: v, normal: f.n };
+        }
+      }
+    }
+  }
+  return best;
+}
+
+function pointInPoly(px, py, pts) {
+  let inside = false;
+  for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+    const xi = pts[i].x, yi = pts[i].y;
+    const xj = pts[j].x, yj = pts[j].y;
+    if ((yi > py) !== (yj > py) &&
+        px < (xj - xi) * (py - yi) / (yj - yi) + xi) {
+      inside = !inside;
+    }
+  }
+  return inside;
+}
+
+// ---------- Interaction ----------
+function canvasPos(e) {
+  const r = canvas.getBoundingClientRect();
+  return { x: (e.clientX - r.left) * (canvas.width / r.width),
+           y: (e.clientY - r.top) * (canvas.height / r.height) };
+}
+
+canvas.addEventListener("mousedown", e => {
+  dragging = true; moved = false;
+  lastX = e.clientX; lastY = e.clientY;
+  canvas.classList.add("dragging");
+});
+
+window.addEventListener("mousemove", e => {
+  if (!dragging) return;
+  const dx = e.clientX - lastX, dy = e.clientY - lastY;
+  if (Math.abs(dx) + Math.abs(dy) > 3) moved = true;
+  yaw += dx * 0.008;
+  pitch = Math.max(-1.4, Math.min(1.4, pitch + dy * 0.008));
+  lastX = e.clientX; lastY = e.clientY;
+  render();
+});
+
+window.addEventListener("mouseup", e => {
+  if (!dragging) return;
+  dragging = false;
+  canvas.classList.remove("dragging");
+  if (!moved) {
+    const p = canvasPos(e);
+    const hit = pick(p.x, p.y);
+    if (hit) {
+      if (mode === "add") {
+        voxels.push({
+          x: hit.voxel.x + hit.normal[0],
+          y: hit.voxel.y + hit.normal[1],
+          z: hit.voxel.z + hit.normal[2],
+          color: selectedColor
+        });
+      } else {
+        voxels = voxels.filter(v => v !== hit.voxel);
+      }
+      updateCount();
+      render();
+    }
+  }
+});
+
+canvas.addEventListener("wheel", e => {
+  e.preventDefault();
+  zoom = Math.max(8, Math.min(60, zoom * (e.deltaY > 0 ? 0.92 : 1.08)));
+  render();
+}, { passive: false });
+
+// ---------- Buttons ----------
+document.getElementById("addBtn").addEventListener("click", () => setMode("add"));
+document.getElementById("removeBtn").addEventListener("click", () => setMode("remove"));
+
+function setMode(m) {
+  mode = m;
+  document.getElementById("modeLabel").textContent = m === "add" ? "Add" : "Remove";
+  document.getElementById("addBtn").classList.toggle("primary", m === "add");
+  document.getElementById("removeBtn").classList.toggle("primary", m === "remove");
+}
+
+document.getElementById("rotL").addEventListener("click", () => { yaw -= 0.3; render(); });
+document.getElementById("rotR").addEventListener("click", () => { yaw += 0.3; render(); });
+document.getElementById("rotU").addEventListener("click", () => { pitch = Math.min(1.4, pitch + 0.2); render(); });
+document.getElementById("rotD").addEventListener("click", () => { pitch = Math.max(-1.4, pitch - 0.2); render(); });
+document.getElementById("zoomIn").addEventListener("click", () => { zoom = Math.min(60, zoom * 1.15); render(); });
+document.getElementById("zoomOut").addEventListener("click", () => { zoom = Math.max(8, zoom * 0.87); render(); });
+
+document.getElementById("clearBtn").addEventListener("click", () => {
+  voxels = [];
+  updateCount();
+  render();
+});
+document.getElementById("starterBtn").addEventListener("click", () => {
+  buildStarter();
+  render();
+});
+
+// ---------- Resize & boot ----------
+function resize() {
+  const stage = document.getElementById("stage");
+  canvas.width = stage.clientWidth;
+  canvas.height = stage.clientHeight;
+  render();
+}
+window.addEventListener("resize", resize);
+
+buildStarter();
+resize();
+</script>
+</body>
+</html>

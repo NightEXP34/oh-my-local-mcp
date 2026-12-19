@@ -105,6 +105,8 @@ def _make_settings(base_url: str) -> Settings:
         default_command_timeout=15,
         max_file_bytes=512_000,
         max_tool_output_chars=12_000,
+        max_output_chars=32_000,
+        max_reasoning_chars=24_000,
         benchmark_base_url="http://127.0.0.1:9",
         cache_dir="/tmp/oh-my-local-mcp-test-cache",
     )

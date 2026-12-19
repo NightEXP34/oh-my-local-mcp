@@ -1,0 +1,1260 @@
+{
+  "meta": {
+    "timestamp_utc": "2026-12-19T13:04:45Z",
+    "base_url": "http://127.0.0.1:8080",
+    "model_id": "qwen4-35b-a3b-iq4_xs",
+    "context_length": 262144,
+    "trials": 3,
+    "systems": [
+      "oh-my-local-mcp",
+      "pal-mcp-server",
+      "local-delegate",
+      "vieforge",
+      "direct-openai"
+    ],
+    "tasks": [
+      "task1_breakout",
+      "task2_voxel3d",
+      "task3_complex"
+    ]
+  },
+  "trials": [
+    {
+      "system": "oh-my-local-mcp",
+      "task_id": "task1_breakout",
+      "trial": 1,
+      "passed": true,
+      "score": 1.0,
+      "checks_passed": 10,
+      "checks_total": 10,
+      "elapsed_seconds": 31.72,
+      "orchestrator_in_tokens_est": 353,
+      "orchestrator_out_tokens_est": 5493,
+      "error": "",
+      "verifier_details": {
+        "checks": {
+          "valid_html_structure": true,
+          "self_contained_no_cdn": true,
+          "js_syntax_valid_node_check": true,
+          "canvas_2d_and_raf_loop": true,
+          "keyboard_and_mouse_input": true,
+          "paddle_ball_bricks_logic": true,
+          "score_and_lives_hud": true,
+          "pause_and_restart": true,
+          "win_or_gameover_state": true,
+          "nontrivial_js_size": true
+        },
+        "js_len": 8084,
+        "js_error": ""
+      }
+    },
+    {
+      "system": "oh-my-local-mcp",
+      "task_id": "task1_breakout",
+      "trial": 2,
+      "passed": true,
+      "score": 1.0,
+      "checks_passed": 10,
+      "checks_total": 10,
+      "elapsed_seconds": 33.5,
+      "orchestrator_in_tokens_est": 353,
+      "orchestrator_out_tokens_est": 5277,
+      "error": "",
+      "verifier_details": {
+        "checks": {
+          "valid_html_structure": true,
+          "self_contained_no_cdn": true,
+          "js_syntax_valid_node_check": true,
+          "canvas_2d_and_raf_loop": true,
+          "keyboard_and_mouse_input": true,
+          "paddle_ball_bricks_logic": true,
+          "score_and_lives_hud": true,
+          "pause_and_restart": true,
+          "win_or_gameover_state": true,
+          "nontrivial_js_size": true
+        },
+        "js_len": 7719,
+        "js_error": ""
+      }
+    },
+    {
+      "system": "oh-my-local-mcp",
+      "task_id": "task1_breakout",
+      "trial": 3,
+      "passed": true,
+      "score": 1.0,
+      "checks_passed": 10,
+      "checks_total": 10,
+      "elapsed_seconds": 34.97,
+      "orchestrator_in_tokens_est": 353,
+      "orchestrator_out_tokens_est": 5516,
+      "error": "",
+      "verifier_details": {
+        "checks": {
+          "valid_html_structure": true,
+          "self_contained_no_cdn": true,
+          "js_syntax_valid_node_check": true,
+          "canvas_2d_and_raf_loop": true,
+          "keyboard_and_mouse_input": true,
+          "paddle_ball_bricks_logic": true,
+          "score_and_lives_hud": true,
+          "pause_and_restart": true,
+          "win_or_gameover_state": true,
+          "nontrivial_js_size": true
+        },
+        "js_len": 8161,
+        "js_error": ""
+      }
+    },
+    {
+      "system": "pal-mcp-server",
+      "task_id": "task1_breakout",
+      "trial": 1,
+      "passed": false,
+      "score": 0.6,
+      "checks_passed": 6,
+      "checks_total": 10,
+      "elapsed_seconds": 53.52,
+      "orchestrator_in_tokens_est": 245,
+      "orchestrator_out_tokens_est": 1599,
+      "error": "",
+      "verifier_details": {
+        "checks": {
+          "valid_html_structure": false,
+          "self_contained_no_cdn": true,
+          "js_syntax_valid_node_check": false,
+          "canvas_2d_and_raf_loop": false,
+          "keyboard_and_mouse_input": true,
+          "paddle_ball_bricks_logic": true,
+          "score_and_lives_hud": true,
+          "pause_and_restart": true,
+          "win_or_gameover_state": true,
+          "nontrivial_js_size": false
+        },
+        "js_len": 0,
+        "js_error": "No inline <script> block found."
+      }
+    },
+    {
+      "system": "pal-mcp-server",
+      "task_id": "task1_breakout",
+      "trial": 2,
+      "passed": false,
+      "score": 0.6,
+      "checks_passed": 6,
+      "checks_total": 10,
+      "elapsed_seconds": 65.3,
+      "orchestrator_in_tokens_est": 245,
+      "orchestrator_out_tokens_est": 1470,
+      "error": "",
+      "verifier_details": {
+        "checks": {
+          "valid_html_structure": false,
+          "self_contained_no_cdn": true,
+          "js_syntax_valid_node_check": false,
+          "canvas_2d_and_raf_loop": false,
+          "keyboard_and_mouse_input": true,
+          "paddle_ball_bricks_logic": true,
+          "score_and_lives_hud": true,
+          "pause_and_restart": true,
+          "win_or_gameover_state": true,
+          "nontrivial_js_size": false
+        },
+        "js_len": 0,
+        "js_error": "No inline <script> block found."
+      }
+    },
+    {
+      "system": "pal-mcp-server",
+      "task_id": "task1_breakout",
+      "trial": 3,
+      "passed": false,
+      "score": 0.7,
+      "checks_passed": 7,
+      "checks_total": 10,
+      "elapsed_seconds": 96.07,
+      "orchestrator_in_tokens_est": 245,
+      "orchestrator_out_tokens_est": 2235,
+      "error": "",
+      "verifier_details": {
+        "checks": {
+          "valid_html_structure": false,
+          "self_contained_no_cdn": true,
+          "js_syntax_valid_node_check": false,
+          "canvas_2d_and_raf_loop": false,
+          "keyboard_and_mouse_input": true,
+          "paddle_ball_bricks_logic": true,
+          "score_and_lives_hud": true,
+          "pause_and_restart": true,
+          "win_or_gameover_state": true,
+          "nontrivial_js_size": true
+        },
+        "js_len": 2733,
+        "js_error": "/tmp/tmppwx9w37x.js:1\n` lands in `<head>` without `DOMContentLoaded`, every `getElementById` returns null and you get a TypeError on line one. Put the script as the last element in `<body>`. Also guard the pause toggle against key repeat \u2014 holding Space will otherwise strobe the pause state at ~30Hz:\n                             ^^^^^^^^^^^^^^^^\n\nSyntaxError: Unexpected identifier 'DOMContentLoade"
+      }
+    },
+    {
+      "system": "local-delegate",
+      "task_id": "task1_breakout",
+      "trial": 1,
+      "passed": false,
+      "score": 0.6,
+      "checks_passed": 6,
+      "checks_total": 10,
+      "elapsed_seconds": 16.59,
+      "orchestrator_in_tokens_est": 238,
+      "orchestrator_out_tokens_est": 1441,
+      "error": "",
+      "verifier_details": {
+        "checks": {
+          "valid_html_structure": false,
+          "self_contained_no_cdn": true,
+          "js_syntax_valid_node_check": false,
+          "canvas_2d_and_raf_loop": false,
+          "keyboard_and_mouse_input": true,
+          "paddle_ball_bricks_logic": true,
+          "score_and_lives_hud": true,
+          "pause_and_restart": true,
+          "win_or_gameover_state": true,
+          "nontrivial_js_size": false
+        },
+        "js_len": 0,
+        "js_error": "No inline <script> block found."
+      }
+    },
+    {
+      "system": "local-delegate",
+      "task_id": "task1_breakout",
+      "trial": 2,
+      "passed": false,
+      "score": 0.6,
+      "checks_passed": 6,
+      "checks_total": 10,
+      "elapsed_seconds": 16.99,
+      "orchestrator_in_tokens_est": 238,
+      "orchestrator_out_tokens_est": 1439,
+      "error": "",
+      "verifier_details": {
+        "checks": {
+          "valid_html_structure": false,
+          "self_contained_no_cdn": true,
+          "js_syntax_valid_node_check": false,
+          "canvas_2d_and_raf_loop": false,
+          "keyboard_and_mouse_input": true,
+          "paddle_ball_bricks_logic": true,
+          "score_and_lives_hud": true,
+          "pause_and_restart": true,
+          "win_or_gameover_state": true,
+          "nontrivial_js_size": false
+        },
+        "js_len": 0,
+        "js_error": "No inline <script> block found."
+      }
+    },
+    {
+      "system": "local-delegate",
+      "task_id": "task1_breakout",
+      "trial": 3,
+      "passed": false,
+      "score": 0.6,
+      "checks_passed": 6,
+      "checks_total": 10,
+      "elapsed_seconds": 16.13,
+      "orchestrator_in_tokens_est": 238,
+      "orchestrator_out_tokens_est": 1447,
+      "error": "",
+      "verifier_details": {
+        "checks": {
+          "valid_html_structure": false,
+          "self_contained_no_cdn": true,
+          "js_syntax_valid_node_check": false,
+          "canvas_2d_and_raf_loop": false,
+          "keyboard_and_mouse_input": true,
+          "paddle_ball_bricks_logic": true,
+          "score_and_lives_hud": true,
+          "pause_and_restart": true,
+          "win_or_gameover_state": true,
+          "nontrivial_js_size": false
+        },
+        "js_len": 0,
+        "js_error": "No inline <script> block found."
+      }
+    },
+    {
+      "system": "vieforge",
+      "task_id": "task1_breakout",
+      "trial": 1,
+      "passed": true,
+      "score": 1.0,
+      "checks_passed": 10,
+      "checks_total": 10,
+      "elapsed_seconds": 50.65,
+      "orchestrator_in_tokens_est": 314,
+      "orchestrator_out_tokens_est": 2966,
+      "error": "",
+      "verifier_details": {
+        "checks": {
+          "valid_html_structure": true,
+          "self_contained_no_cdn": true,
+          "js_syntax_valid_node_check": true,
+          "canvas_2d_and_raf_loop": true,
+          "keyboard_and_mouse_input": true,
+          "paddle_ball_bricks_logic": true,
+          "score_and_lives_hud": true,
+          "pause_and_restart": true,
+          "win_or_gameover_state": true,
+          "nontrivial_js_size": true
+        },
+        "js_len": 9810,
+        "js_error": ""
+      }
+    },
+    {
+      "system": "vieforge",
+      "task_id": "task1_breakout",
+      "trial": 2,
+      "passed": true,
+      "score": 1.0,
+      "checks_passed": 10,
+      "checks_total": 10,
+      "elapsed_seconds": 47.46,
+      "orchestrator_in_tokens_est": 314,
+      "orchestrator_out_tokens_est": 2945,
+      "error": "",
+      "verifier_details": {
+        "checks": {
+          "valid_html_structure": true,
+          "self_contained_no_cdn": true,
+          "js_syntax_valid_node_check": true,
+          "canvas_2d_and_raf_loop": true,
+          "keyboard_and_mouse_input": true,
+          "paddle_ball_bricks_logic": true,
+          "score_and_lives_hud": true,
+          "pause_and_restart": true,
+          "win_or_gameover_state": true,
+          "nontrivial_js_size": true
+        },
+        "js_len": 9599,
+        "js_error": ""
+      }
+    },
+    {
+      "system": "vieforge",
+      "task_id": "task1_breakout",
+      "trial": 3,
+      "passed": true,
+      "score": 1.0,
+      "checks_passed": 10,
+      "checks_total": 10,
+      "elapsed_seconds": 50.65,
+      "orchestrator_in_tokens_est": 314,
+      "orchestrator_out_tokens_est": 3097,
+      "error": "",
+      "verifier_details": {
+        "checks": {
+          "valid_html_structure": true,
+          "self_contained_no_cdn": true,
+          "js_syntax_valid_node_check": true,
+          "canvas_2d_and_raf_loop": true,
+          "keyboard_and_mouse_input": true,
+          "paddle_ball_bricks_logic": true,
+          "score_and_lives_hud": true,
+          "pause_and_restart": true,
+          "win_or_gameover_state": true,
+          "nontrivial_js_size": true
+        },
+        "js_len": 10124,
+        "js_error": ""
+      }
+    },
+    {
+      "system": "direct-openai",
+      "task_id": "task1_breakout",
+      "trial": 1,
+      "passed": true,
+      "score": 1.0,
+      "checks_passed": 10,
+      "checks_total": 10,
+      "elapsed_seconds": 31.64,
+      "orchestrator_in_tokens_est": 203,
+      "orchestrator_out_tokens_est": 2891,
+      "error": "",
+      "verifier_details": {
+        "checks": {
+          "valid_html_structure": true,
+          "self_contained_no_cdn": true,
+          "js_syntax_valid_node_check": true,
+          "canvas_2d_and_raf_loop": true,
+          "keyboard_and_mouse_input": true,
+          "paddle_ball_bricks_logic": true,
+          "score_and_lives_hud": true,
+          "pause_and_restart": true,
+          "win_or_gameover_state": true,
+          "nontrivial_js_size": true
+        },
+        "js_len": 9737,
+        "js_error": ""
+      }
+    },
+    {
+      "system": "direct-openai",
+      "task_id": "task1_breakout",
+      "trial": 2,
+      "passed": true,
+      "score": 1.0,
+      "checks_passed": 10,
+      "checks_total": 10,
+      "elapsed_seconds": 30.49,
+      "orchestrator_in_tokens_est": 203,
+      "orchestrator_out_tokens_est": 2691,
+      "error": "",
+      "verifier_details": {
+        "checks": {
+          "valid_html_structure": true,
+          "self_contained_no_cdn": true,
+          "js_syntax_valid_node_check": true,
+          "canvas_2d_and_raf_loop": true,
+          "keyboard_and_mouse_input": true,
+          "paddle_ball_bricks_logic": true,
+          "score_and_lives_hud": true,
+          "pause_and_restart": true,
+          "win_or_gameover_state": true,
+          "nontrivial_js_size": true
+        },
+        "js_len": 9245,
+        "js_error": ""
+      }
+    },
+    {
+      "system": "direct-openai",
+      "task_id": "task1_breakout",
+      "trial": 3,
+      "passed": true,
+      "score": 1.0,
+      "checks_passed": 10,
+      "checks_total": 10,
+      "elapsed_seconds": 29.39,
+      "orchestrator_in_tokens_est": 203,
+      "orchestrator_out_tokens_est": 2480,
+      "error": "",
+      "verifier_details": {
+        "checks": {
+          "valid_html_structure": true,
+          "self_contained_no_cdn": true,
+          "js_syntax_valid_node_check": true,
+          "canvas_2d_and_raf_loop": true,
+          "keyboard_and_mouse_input": true,
+          "paddle_ball_bricks_logic": true,
+          "score_and_lives_hud": true,
+          "pause_and_restart": true,
+          "win_or_gameover_state": true,
+          "nontrivial_js_size": true
+        },
+        "js_len": 8605,
+        "js_error": ""
+      }
+    },
+    {
+      "system": "oh-my-local-mcp",
+      "task_id": "task2_voxel3d",
+      "trial": 1,
+      "passed": true,
+      "score": 1.0,
+      "checks_passed": 10,
+      "checks_total": 10,
+      "elapsed_seconds": 48.2,
+      "orchestrator_in_tokens_est": 371,
+      "orchestrator_out_tokens_est": 7159,
+      "error": "",
+      "verifier_details": {
+        "checks": {
+          "valid_html_structure": true,
+          "self_contained_no_cdn": true,
+          "js_syntax_valid_node_check": true,
+          "3d_projection_math": true,
+          "depth_sorting_or_zbuffer": true,
+          "camera_orbit_and_zoom": true,
+          "add_and_remove_voxels": true,
+          "color_palette_4plus": true,
+          "clear_reset_and_count": true,
+          "nontrivial_js_size": true
+        },
+        "js_len": 9376,
+        "hex_colors": 15,
+        "js_error": ""
+      }
+    },
+    {
+      "system": "oh-my-local-mcp",
+      "task_id": "task2_voxel3d",
+      "trial": 2,
+      "passed": true,
+      "score": 1.0,
+      "checks_passed": 10,
+      "checks_total": 10,
+      "elapsed_seconds": 42.64,
+      "orchestrator_in_tokens_est": 371,
+      "orchestrator_out_tokens_est": 6303,
+      "error": "",
+      "verifier_details": {
+        "checks": {
+          "valid_html_structure": true,
+          "self_contained_no_cdn": true,
+          "js_syntax_valid_node_check": true,
+          "3d_projection_math": true,
+          "depth_sorting_or_zbuffer": true,
+          "camera_orbit_and_zoom": true,
+          "add_and_remove_voxels": true,
+          "color_palette_4plus": true,
+          "clear_reset_and_count": true,
+          "nontrivial_js_size": true
+        },
+        "js_len": 8660,
+        "hex_colors": 17,
+        "js_error": ""
+      }
+    },
+    {
+      "system": "oh-my-local-mcp",
+      "task_id": "task2_voxel3d",
+      "trial": 3,
+      "passed": true,
+      "score": 1.0,
+      "checks_passed": 10,
+      "checks_total": 10,
+      "elapsed_seconds": 47.31,
+      "orchestrator_in_tokens_est": 371,
+      "orchestrator_out_tokens_est": 7112,
+      "error": "",
+      "verifier_details": {
+        "checks": {
+          "valid_html_structure": true,
+          "self_contained_no_cdn": true,
+          "js_syntax_valid_node_check": true,
+          "3d_projection_math": true,
+          "depth_sorting_or_zbuffer": true,
+          "camera_orbit_and_zoom": true,
+          "add_and_remove_voxels": true,
+          "color_palette_4plus": true,
+          "clear_reset_and_count": true,
+          "nontrivial_js_size": true
+        },
+        "js_len": 10016,
+        "hex_colors": 17,
+        "js_error": ""
+      }
+    },
+    {
+      "system": "pal-mcp-server",
+      "task_id": "task2_voxel3d",
+      "trial": 1,
+      "passed": false,
+      "score": 0.6,
+      "checks_passed": 6,
+      "checks_total": 10,
+      "elapsed_seconds": 176.52,
+      "orchestrator_in_tokens_est": 262,
+      "orchestrator_out_tokens_est": 1878,
+      "error": "",
+      "verifier_details": {
+        "checks": {
+          "valid_html_structure": false,
+          "self_contained_no_cdn": true,
+          "js_syntax_valid_node_check": false,
+          "3d_projection_math": true,
+          "depth_sorting_or_zbuffer": true,
+          "camera_orbit_and_zoom": true,
+          "add_and_remove_voxels": true,
+          "color_palette_4plus": false,
+          "clear_reset_and_count": true,
+          "nontrivial_js_size": false
+        },
+        "js_len": 0,
+        "hex_colors": 0,
+        "js_error": "No inline <script> block found."
+      }
+    },
+    {
+      "system": "pal-mcp-server",
+      "task_id": "task2_voxel3d",
+      "trial": 2,
+      "passed": false,
+      "score": 0.7,
+      "checks_passed": 7,
+      "checks_total": 10,
+      "elapsed_seconds": 219.2,
+      "orchestrator_in_tokens_est": 262,
+      "orchestrator_out_tokens_est": 2307,
+      "error": "",
+      "verifier_details": {
+        "checks": {
+          "valid_html_structure": false,
+          "self_contained_no_cdn": true,
+          "js_syntax_valid_node_check": false,
+          "3d_projection_math": true,
+          "depth_sorting_or_zbuffer": true,
+          "camera_orbit_and_zoom": true,
+          "add_and_remove_voxels": true,
+          "color_palette_4plus": true,
+          "clear_reset_and_count": true,
+          "nontrivial_js_size": false
+        },
+        "js_len": 0,
+        "hex_colors": 6,
+        "js_error": "No inline <script> block found."
+      }
+    },
+    {
+      "system": "pal-mcp-server",
+      "task_id": "task2_voxel3d",
+      "trial": 3,
+      "passed": false,
+      "score": 0.4,
+      "checks_passed": 4,
+      "checks_total": 10,
+      "elapsed_seconds": 138.09,
+      "orchestrator_in_tokens_est": 262,
+      "orchestrator_out_tokens_est": 1286,
+      "error": "",
+      "verifier_details": {
+        "checks": {
+          "valid_html_structure": false,
+          "self_contained_no_cdn": true,
+          "js_syntax_valid_node_check": false,
+          "3d_projection_math": false,
+          "depth_sorting_or_zbuffer": true,
+          "camera_orbit_and_zoom": true,
+          "add_and_remove_voxels": true,
+          "color_palette_4plus": false,
+          "clear_reset_and_count": false,
+          "nontrivial_js_size": false
+        },
+        "js_len": 0,
+        "hex_colors": 0,
+        "js_error": "No inline <script> block found."
+      }
+    },
+    {
+      "system": "local-delegate",
+      "task_id": "task2_voxel3d",
+      "trial": 1,
+      "passed": false,
+      "score": 0.2,
+      "checks_passed": 2,
+      "checks_total": 10,
+      "elapsed_seconds": 22.27,
+      "orchestrator_in_tokens_est": 256,
+      "orchestrator_out_tokens_est": 319,
+      "error": "",
+      "verifier_details": {
+        "checks": {
+          "valid_html_structure": false,
+          "self_contained_no_cdn": true,
+          "js_syntax_valid_node_check": false,
+          "3d_projection_math": false,
+          "depth_sorting_or_zbuffer": false,
+          "camera_orbit_and_zoom": false,
+          "add_and_remove_voxels": false,
+          "color_palette_4plus": true,
+          "clear_reset_and_count": false,
+          "nontrivial_js_size": false
+        },
+        "js_len": 0,
+        "hex_colors": 7,
+        "js_error": "No inline <script> block found."
+      }
+    },
+    {
+      "system": "local-delegate",
+      "task_id": "task2_voxel3d",
+      "trial": 2,
+      "passed": false,
+      "score": 0.2,
+      "checks_passed": 2,
+      "checks_total": 10,
+      "elapsed_seconds": 27.21,
+      "orchestrator_in_tokens_est": 256,
+      "orchestrator_out_tokens_est": 339,
+      "error": "",
+      "verifier_details": {
+        "checks": {
+          "valid_html_structure": false,
+          "self_contained_no_cdn": true,
+          "js_syntax_valid_node_check": false,
+          "3d_projection_math": false,
+          "depth_sorting_or_zbuffer": false,
+          "camera_orbit_and_zoom": false,
+          "add_and_remove_voxels": false,
+          "color_palette_4plus": true,
+          "clear_reset_and_count": false,
+          "nontrivial_js_size": false
+        },
+        "js_len": 0,
+        "hex_colors": 7,
+        "js_error": "No inline <script> block found."
+      }
+    },
+    {
+      "system": "local-delegate",
+      "task_id": "task2_voxel3d",
+      "trial": 3,
+      "passed": false,
+      "score": 0.2,
+      "checks_passed": 2,
+      "checks_total": 10,
+      "elapsed_seconds": 25.93,
+      "orchestrator_in_tokens_est": 256,
+      "orchestrator_out_tokens_est": 325,
+      "error": "",
+      "verifier_details": {
+        "checks": {
+          "valid_html_structure": false,
+          "self_contained_no_cdn": true,
+          "js_syntax_valid_node_check": false,
+          "3d_projection_math": false,
+          "depth_sorting_or_zbuffer": false,
+          "camera_orbit_and_zoom": false,
+          "add_and_remove_voxels": false,
+          "color_palette_4plus": true,
+          "clear_reset_and_count": false,
+          "nontrivial_js_size": false
+        },
+        "js_len": 0,
+        "hex_colors": 7,
+        "js_error": "No inline <script> block found."
+      }
+    },
+    {
+      "system": "vieforge",
+      "task_id": "task2_voxel3d",
+      "trial": 1,
+      "passed": false,
+      "score": 0.0,
+      "checks_passed": 0,
+      "checks_total": 10,
+      "elapsed_seconds": 302.12,
+      "orchestrator_in_tokens_est": 331,
+      "orchestrator_out_tokens_est": 0,
+      "error": "TimeoutError: ",
+      "verifier_details": {
+        "exception": "TimeoutError: "
+      }
+    },
+    {
+      "system": "vieforge",
+      "task_id": "task2_voxel3d",
+      "trial": 2,
+      "passed": false,
+      "score": 0.0,
+      "checks_passed": 0,
+      "checks_total": 10,
+      "elapsed_seconds": 152.11,
+      "orchestrator_in_tokens_est": 331,
+      "orchestrator_out_tokens_est": 0,
+      "error": "TimeoutError: ",
+      "verifier_details": {
+        "exception": "TimeoutError: "
+      }
+    },
+    {
+      "system": "vieforge",
+      "task_id": "task2_voxel3d",
+      "trial": 3,
+      "passed": false,
+      "score": 0.0,
+      "checks_passed": 0,
+      "checks_total": 10,
+      "elapsed_seconds": 152.12,
+      "orchestrator_in_tokens_est": 331,
+      "orchestrator_out_tokens_est": 0,
+      "error": "TimeoutError: ",
+      "verifier_details": {
+        "exception": "TimeoutError: "
+      }
+    },
+    {
+      "system": "direct-openai",
+      "task_id": "task2_voxel3d",
+      "trial": 1,
+      "passed": true,
+      "score": 1.0,
+      "checks_passed": 10,
+      "checks_total": 10,
+      "elapsed_seconds": 54.69,
+      "orchestrator_in_tokens_est": 220,
+      "orchestrator_out_tokens_est": 3813,
+      "error": "",
+      "verifier_details": {
+        "checks": {
+          "valid_html_structure": true,
+          "self_contained_no_cdn": true,
+          "js_syntax_valid_node_check": true,
+          "3d_projection_math": true,
+          "depth_sorting_or_zbuffer": true,
+          "camera_orbit_and_zoom": true,
+          "add_and_remove_voxels": true,
+          "color_palette_4plus": true,
+          "clear_reset_and_count": true,
+          "nontrivial_js_size": true
+        },
+        "js_len": 11542,
+        "hex_colors": 16,
+        "js_error": ""
+      }
+    },
+    {
+      "system": "direct-openai",
+      "task_id": "task2_voxel3d",
+      "trial": 2,
+      "passed": true,
+      "score": 1.0,
+      "checks_passed": 10,
+      "checks_total": 10,
+      "elapsed_seconds": 52.06,
+      "orchestrator_in_tokens_est": 220,
+      "orchestrator_out_tokens_est": 3521,
+      "error": "",
+      "verifier_details": {
+        "checks": {
+          "valid_html_structure": true,
+          "self_contained_no_cdn": true,
+          "js_syntax_valid_node_check": true,
+          "3d_projection_math": true,
+          "depth_sorting_or_zbuffer": true,
+          "camera_orbit_and_zoom": true,
+          "add_and_remove_voxels": true,
+          "color_palette_4plus": true,
+          "clear_reset_and_count": true,
+          "nontrivial_js_size": true
+        },
+        "js_len": 10447,
+        "hex_colors": 17,
+        "js_error": ""
+      }
+    },
+    {
+      "system": "direct-openai",
+      "task_id": "task2_voxel3d",
+      "trial": 3,
+      "passed": true,
+      "score": 1.0,
+      "checks_passed": 10,
+      "checks_total": 10,
+      "elapsed_seconds": 50.57,
+      "orchestrator_in_tokens_est": 220,
+      "orchestrator_out_tokens_est": 3653,
+      "error": "",
+      "verifier_details": {
+        "checks": {
+          "valid_html_structure": true,
+          "self_contained_no_cdn": true,
+          "js_syntax_valid_node_check": true,
+          "3d_projection_math": true,
+          "depth_sorting_or_zbuffer": true,
+          "camera_orbit_and_zoom": true,
+          "add_and_remove_voxels": true,
+          "color_palette_4plus": true,
+          "clear_reset_and_count": true,
+          "nontrivial_js_size": true
+        },
+        "js_len": 10931,
+        "hex_colors": 18,
+        "js_error": ""
+      }
+    },
+    {
+      "system": "oh-my-local-mcp",
+      "task_id": "task3_complex",
+      "trial": 1,
+      "passed": true,
+      "score": 1.0,
+      "checks_passed": 14,
+      "checks_total": 14,
+      "elapsed_seconds": 32.86,
+      "orchestrator_in_tokens_est": 434,
+      "orchestrator_out_tokens_est": 4720,
+      "error": "",
+      "verifier_details": {
+        "exit_code": 0,
+        "passed": 14,
+        "failed": 0,
+        "errors": 0,
+        "output_tail": "_eval_hidden.py::test_10_query_status_tags_and_min_priority PASSED [ 71%]\ntests/test_eval_hidden.py::test_11_query_sort_and_limit PASSED           [ 78%]\ntests/test_eval_hidden.py::test_12_query_include_expired_flag PASSED     [ 85%]\ntests/test_eval_hidden.py::test_13_query_invalid_inputs_raise_value_error PASSED [ 92%]\ntests/test_eval_hidden.py::test_14_mark_done_unknown_raises_key_error PASSED [100%]\n\n============================== 14 passed in 0.02s ==============================\n\n/home/nightera/Projects/oh-my-local-mcp/.venv/lib/python3.12/site-packages/pytest_asyncio/plugin.py:306: PytestDeprecationWarning: The configuration option \"asyncio_default_fixture_loop_scope\" is unset.\nThe event loop scope for asynchronous fixtures will default to the fixture scope. Future versions of pytest-asyncio will default the loop scope for asynchronous fixtures to \"function\" scope. Set the default fixture loop scope explicitly in order to avoid unexpected behavior in the future. Valid fixture loop scopes are: \"function\", \"class\", \"module\", \"package\", \"session\". Set it to \"fixture-scope\" to keep the current behavior.\n\n  warnings.warn(PytestDeprecationWarning(_DEFAULT_FIXTURE_LOOP_SCOPE_UNSET))\n",
+        "files_extracted": [
+          "conftest.py",
+          "taskforge/models.py",
+          "taskforge/query.py",
+          "taskforge/scheduler.py",
+          "taskforge/store.py"
+        ]
+      }
+    },
+    {
+      "system": "oh-my-local-mcp",
+      "task_id": "task3_complex",
+      "trial": 2,
+      "passed": true,
+      "score": 1.0,
+      "checks_passed": 14,
+      "checks_total": 14,
+      "elapsed_seconds": 28.69,
+      "orchestrator_in_tokens_est": 434,
+      "orchestrator_out_tokens_est": 4761,
+      "error": "",
+      "verifier_details": {
+        "exit_code": 0,
+        "passed": 14,
+        "failed": 0,
+        "errors": 0,
+        "output_tail": "_eval_hidden.py::test_10_query_status_tags_and_min_priority PASSED [ 71%]\ntests/test_eval_hidden.py::test_11_query_sort_and_limit PASSED           [ 78%]\ntests/test_eval_hidden.py::test_12_query_include_expired_flag PASSED     [ 85%]\ntests/test_eval_hidden.py::test_13_query_invalid_inputs_raise_value_error PASSED [ 92%]\ntests/test_eval_hidden.py::test_14_mark_done_unknown_raises_key_error PASSED [100%]\n\n============================== 14 passed in 0.02s ==============================\n\n/home/nightera/Projects/oh-my-local-mcp/.venv/lib/python3.12/site-packages/pytest_asyncio/plugin.py:306: PytestDeprecationWarning: The configuration option \"asyncio_default_fixture_loop_scope\" is unset.\nThe event loop scope for asynchronous fixtures will default to the fixture scope. Future versions of pytest-asyncio will default the loop scope for asynchronous fixtures to \"function\" scope. Set the default fixture loop scope explicitly in order to avoid unexpected behavior in the future. Valid fixture loop scopes are: \"function\", \"class\", \"module\", \"package\", \"session\". Set it to \"fixture-scope\" to keep the current behavior.\n\n  warnings.warn(PytestDeprecationWarning(_DEFAULT_FIXTURE_LOOP_SCOPE_UNSET))\n",
+        "files_extracted": [
+          "conftest.py",
+          "taskforge/models.py",
+          "taskforge/query.py",
+          "taskforge/scheduler.py",
+          "taskforge/store.py"
+        ]
+      }
+    },
+    {
+      "system": "oh-my-local-mcp",
+      "task_id": "task3_complex",
+      "trial": 3,
+      "passed": true,
+      "score": 1.0,
+      "checks_passed": 14,
+      "checks_total": 14,
+      "elapsed_seconds": 42.0,
+      "orchestrator_in_tokens_est": 434,
+      "orchestrator_out_tokens_est": 4835,
+      "error": "",
+      "verifier_details": {
+        "exit_code": 0,
+        "passed": 14,
+        "failed": 0,
+        "errors": 0,
+        "output_tail": "_eval_hidden.py::test_10_query_status_tags_and_min_priority PASSED [ 71%]\ntests/test_eval_hidden.py::test_11_query_sort_and_limit PASSED           [ 78%]\ntests/test_eval_hidden.py::test_12_query_include_expired_flag PASSED     [ 85%]\ntests/test_eval_hidden.py::test_13_query_invalid_inputs_raise_value_error PASSED [ 92%]\ntests/test_eval_hidden.py::test_14_mark_done_unknown_raises_key_error PASSED [100%]\n\n============================== 14 passed in 0.02s ==============================\n\n/home/nightera/Projects/oh-my-local-mcp/.venv/lib/python3.12/site-packages/pytest_asyncio/plugin.py:306: PytestDeprecationWarning: The configuration option \"asyncio_default_fixture_loop_scope\" is unset.\nThe event loop scope for asynchronous fixtures will default to the fixture scope. Future versions of pytest-asyncio will default the loop scope for asynchronous fixtures to \"function\" scope. Set the default fixture loop scope explicitly in order to avoid unexpected behavior in the future. Valid fixture loop scopes are: \"function\", \"class\", \"module\", \"package\", \"session\". Set it to \"fixture-scope\" to keep the current behavior.\n\n  warnings.warn(PytestDeprecationWarning(_DEFAULT_FIXTURE_LOOP_SCOPE_UNSET))\n",
+        "files_extracted": [
+          "conftest.py",
+          "taskforge/models.py",
+          "taskforge/query.py",
+          "taskforge/scheduler.py",
+          "taskforge/store.py"
+        ]
+      }
+    },
+    {
+      "system": "pal-mcp-server",
+      "task_id": "task3_complex",
+      "trial": 1,
+      "passed": true,
+      "score": 1.0,
+      "checks_passed": 14,
+      "checks_total": 14,
+      "elapsed_seconds": 120.14,
+      "orchestrator_in_tokens_est": 597,
+      "orchestrator_out_tokens_est": 3512,
+      "error": "",
+      "verifier_details": {
+        "exit_code": 0,
+        "passed": 14,
+        "failed": 0,
+        "errors": 0,
+        "output_tail": "_eval_hidden.py::test_10_query_status_tags_and_min_priority PASSED [ 71%]\ntests/test_eval_hidden.py::test_11_query_sort_and_limit PASSED           [ 78%]\ntests/test_eval_hidden.py::test_12_query_include_expired_flag PASSED     [ 85%]\ntests/test_eval_hidden.py::test_13_query_invalid_inputs_raise_value_error PASSED [ 92%]\ntests/test_eval_hidden.py::test_14_mark_done_unknown_raises_key_error PASSED [100%]\n\n============================== 14 passed in 0.02s ==============================\n\n/home/nightera/Projects/oh-my-local-mcp/.venv/lib/python3.12/site-packages/pytest_asyncio/plugin.py:306: PytestDeprecationWarning: The configuration option \"asyncio_default_fixture_loop_scope\" is unset.\nThe event loop scope for asynchronous fixtures will default to the fixture scope. Future versions of pytest-asyncio will default the loop scope for asynchronous fixtures to \"function\" scope. Set the default fixture loop scope explicitly in order to avoid unexpected behavior in the future. Valid fixture loop scopes are: \"function\", \"class\", \"module\", \"package\", \"session\". Set it to \"fixture-scope\" to keep the current behavior.\n\n  warnings.warn(PytestDeprecationWarning(_DEFAULT_FIXTURE_LOOP_SCOPE_UNSET))\n",
+        "files_extracted": [
+          "taskforge/models.py",
+          "taskforge/store.py",
+          "taskforge/scheduler.py",
+          "taskforge/query.py"
+        ]
+      }
+    },
+    {
+      "system": "pal-mcp-server",
+      "task_id": "task3_complex",
+      "trial": 2,
+      "passed": true,
+      "score": 1.0,
+      "checks_passed": 14,
+      "checks_total": 14,
+      "elapsed_seconds": 84.25,
+      "orchestrator_in_tokens_est": 597,
+      "orchestrator_out_tokens_est": 3392,
+      "error": "",
+      "verifier_details": {
+        "exit_code": 0,
+        "passed": 14,
+        "failed": 0,
+        "errors": 0,
+        "output_tail": "_eval_hidden.py::test_10_query_status_tags_and_min_priority PASSED [ 71%]\ntests/test_eval_hidden.py::test_11_query_sort_and_limit PASSED           [ 78%]\ntests/test_eval_hidden.py::test_12_query_include_expired_flag PASSED     [ 85%]\ntests/test_eval_hidden.py::test_13_query_invalid_inputs_raise_value_error PASSED [ 92%]\ntests/test_eval_hidden.py::test_14_mark_done_unknown_raises_key_error PASSED [100%]\n\n============================== 14 passed in 0.02s ==============================\n\n/home/nightera/Projects/oh-my-local-mcp/.venv/lib/python3.12/site-packages/pytest_asyncio/plugin.py:306: PytestDeprecationWarning: The configuration option \"asyncio_default_fixture_loop_scope\" is unset.\nThe event loop scope for asynchronous fixtures will default to the fixture scope. Future versions of pytest-asyncio will default the loop scope for asynchronous fixtures to \"function\" scope. Set the default fixture loop scope explicitly in order to avoid unexpected behavior in the future. Valid fixture loop scopes are: \"function\", \"class\", \"module\", \"package\", \"session\". Set it to \"fixture-scope\" to keep the current behavior.\n\n  warnings.warn(PytestDeprecationWarning(_DEFAULT_FIXTURE_LOOP_SCOPE_UNSET))\n",
+        "files_extracted": [
+          "taskforge/models.py",
+          "taskforge/store.py",
+          "taskforge/scheduler.py",
+          "taskforge/query.py"
+        ]
+      }
+    },
+    {
+      "system": "pal-mcp-server",
+      "task_id": "task3_complex",
+      "trial": 3,
+      "passed": true,
+      "score": 1.0,
+      "checks_passed": 14,
+      "checks_total": 14,
+      "elapsed_seconds": 145.01,
+      "orchestrator_in_tokens_est": 597,
+      "orchestrator_out_tokens_est": 3687,
+      "error": "",
+      "verifier_details": {
+        "exit_code": 0,
+        "passed": 14,
+        "failed": 0,
+        "errors": 0,
+        "output_tail": "_eval_hidden.py::test_10_query_status_tags_and_min_priority PASSED [ 71%]\ntests/test_eval_hidden.py::test_11_query_sort_and_limit PASSED           [ 78%]\ntests/test_eval_hidden.py::test_12_query_include_expired_flag PASSED     [ 85%]\ntests/test_eval_hidden.py::test_13_query_invalid_inputs_raise_value_error PASSED [ 92%]\ntests/test_eval_hidden.py::test_14_mark_done_unknown_raises_key_error PASSED [100%]\n\n============================== 14 passed in 0.02s ==============================\n\n/home/nightera/Projects/oh-my-local-mcp/.venv/lib/python3.12/site-packages/pytest_asyncio/plugin.py:306: PytestDeprecationWarning: The configuration option \"asyncio_default_fixture_loop_scope\" is unset.\nThe event loop scope for asynchronous fixtures will default to the fixture scope. Future versions of pytest-asyncio will default the loop scope for asynchronous fixtures to \"function\" scope. Set the default fixture loop scope explicitly in order to avoid unexpected behavior in the future. Valid fixture loop scopes are: \"function\", \"class\", \"module\", \"package\", \"session\". Set it to \"fixture-scope\" to keep the current behavior.\n\n  warnings.warn(PytestDeprecationWarning(_DEFAULT_FIXTURE_LOOP_SCOPE_UNSET))\n",
+        "files_extracted": [
+          "taskforge/models.py",
+          "taskforge/store.py",
+          "taskforge/scheduler.py",
+          "taskforge/query.py"
+        ]
+      }
+    },
+    {
+      "system": "local-delegate",
+      "task_id": "task3_complex",
+      "trial": 1,
+      "passed": false,
+      "score": 0.0,
+      "checks_passed": 0,
+      "checks_total": 14,
+      "elapsed_seconds": 180.82,
+      "orchestrator_in_tokens_est": 2630,
+      "orchestrator_out_tokens_est": 3935,
+      "error": "",
+      "verifier_details": {
+        "exit_code": 2,
+        "passed": 0,
+        "failed": 0,
+        "errors": 1,
+        "output_tail": "  File \"/tmp/task3-eval-hw7_sfy4/repo/taskforge/models.py\", line 17\nE       \"\"\"A single unit of work tracked by TaskForge\nE       ^\nE   SyntaxError: unterminated triple-quoted string literal (detected at line 20)\n=========================== short test summary info ============================\nERROR tests/test_eval_hidden.py\n!!!!!!!!!!!!!!!!!!!! Interrupted: 1 error during collection !!!!!!!!!!!!!!!!!!!!\n=============================== 1 error in 0.09s ===============================\n\n/home/nightera/Projects/oh-my-local-mcp/.venv/lib/python3.12/site-packages/pytest_asyncio/plugin.py:306: PytestDeprecationWarning: The configuration option \"asyncio_default_fixture_loop_scope\" is unset.\nThe event loop scope for asynchronous fixtures will default to the fixture scope. Future versions of pytest-asyncio will default the loop scope for asynchronous fixtures to \"function\" scope. Set the default fixture loop scope explicitly in order to avoid unexpected behavior in the future. Valid fixture loop scopes are: \"function\", \"class\", \"module\", \"package\", \"session\". Set it to \"fixture-scope\" to keep the current behavior.\n\n  warnings.warn(PytestDeprecationWarning(_DEFAULT_FIXTURE_LOOP_SCOPE_UNSET))\n",
+        "files_extracted": [
+          "taskforge/models.py",
+          "taskforge/models.py",
+          "taskforge/models.py",
+          "taskforge/models.py",
+          "taskforge/models.py",
+          "taskforge/models.py",
+          "taskforge/models.py",
+          "taskforge/models.py",
+          "taskforge/models.py",
+          "taskforge/models.py",
+          "taskforge/models.py",
+          "taskforge/models.py",
+          "taskforge/models.py",
+          "taskforge/models.py"
+        ]
+      }
+    },
+    {
+      "system": "local-delegate",
+      "task_id": "task3_complex",
+      "trial": 2,
+      "passed": false,
+      "score": 0.0,
+      "checks_passed": 0,
+      "checks_total": 14,
+      "elapsed_seconds": 181.39,
+      "orchestrator_in_tokens_est": 2630,
+      "orchestrator_out_tokens_est": 3962,
+      "error": "",
+      "verifier_details": {
+        "exit_code": 2,
+        "passed": 0,
+        "failed": 0,
+        "errors": 1,
+        "output_tail": "tasks\ntaskforge/__init__.py:3: in <module>\n    from .models import Task, TaskStatus\nE     File \"/tmp/task3-eval-q3dtfnns/repo/taskforge/models.py\", line 18\nE       def\nE          ^\nE   SyntaxError: invalid syntax\n=========================== short test summary info ============================\nERROR tests/test_eval_hidden.py\n!!!!!!!!!!!!!!!!!!!! Interrupted: 1 error during collection !!!!!!!!!!!!!!!!!!!!\n=============================== 1 error in 0.09s ===============================\n\n/home/nightera/Projects/oh-my-local-mcp/.venv/lib/python3.12/site-packages/pytest_asyncio/plugin.py:306: PytestDeprecationWarning: The configuration option \"asyncio_default_fixture_loop_scope\" is unset.\nThe event loop scope for asynchronous fixtures will default to the fixture scope. Future versions of pytest-asyncio will default the loop scope for asynchronous fixtures to \"function\" scope. Set the default fixture loop scope explicitly in order to avoid unexpected behavior in the future. Valid fixture loop scopes are: \"function\", \"class\", \"module\", \"package\", \"session\". Set it to \"fixture-scope\" to keep the current behavior.\n\n  warnings.warn(PytestDeprecationWarning(_DEFAULT_FIXTURE_LOOP_SCOPE_UNSET))\n",
+        "files_extracted": [
+          "taskforge/__init__.py",
+          "taskforge/models.py",
+          "taskforge/models.py",
+          "taskforge/models.py",
+          "taskforge/models.py",
+          "taskforge/models.py",
+          "taskforge/models.py",
+          "taskforge/models.py",
+          "taskforge/models.py",
+          "taskforge/models.py",
+          "taskforge/models.py",
+          "taskforge/models.py",
+          "taskforge/models.py",
+          "taskforge/models.py",
+          "taskforge/models.py"
+        ]
+      }
+    },
+    {
+      "system": "local-delegate",
+      "task_id": "task3_complex",
+      "trial": 3,
+      "passed": false,
+      "score": 0.0,
+      "checks_passed": 0,
+      "checks_total": 14,
+      "elapsed_seconds": 185.62,
+      "orchestrator_in_tokens_est": 2630,
+      "orchestrator_out_tokens_est": 3941,
+      "error": "",
+      "verifier_details": {
+        "exit_code": 2,
+        "passed": 0,
+        "failed": 0,
+        "errors": 1,
+        "output_tail": "TaskStatus\nE     File \"/tmp/task3-eval-5kghjpwc/repo/taskforge/models.py\", line 16\nE       \"\"\"Return a timezone-aware UTC\nE       ^\nE   SyntaxError: unterminated triple-quoted string literal (detected at line 19)\n=========================== short test summary info ============================\nERROR tests/test_eval_hidden.py\n!!!!!!!!!!!!!!!!!!!! Interrupted: 1 error during collection !!!!!!!!!!!!!!!!!!!!\n=============================== 1 error in 0.12s ===============================\n\n/home/nightera/Projects/oh-my-local-mcp/.venv/lib/python3.12/site-packages/pytest_asyncio/plugin.py:306: PytestDeprecationWarning: The configuration option \"asyncio_default_fixture_loop_scope\" is unset.\nThe event loop scope for asynchronous fixtures will default to the fixture scope. Future versions of pytest-asyncio will default the loop scope for asynchronous fixtures to \"function\" scope. Set the default fixture loop scope explicitly in order to avoid unexpected behavior in the future. Valid fixture loop scopes are: \"function\", \"class\", \"module\", \"package\", \"session\". Set it to \"fixture-scope\" to keep the current behavior.\n\n  warnings.warn(PytestDeprecationWarning(_DEFAULT_FIXTURE_LOOP_SCOPE_UNSET))\n",
+        "files_extracted": [
+          "taskforge/__init__.py",
+          "taskforge/models.py",
+          "taskforge/models.py",
+          "taskforge/models.py",
+          "taskforge/models.py",
+          "taskforge/models.py",
+          "taskforge/models.py",
+          "taskforge/models.py",
+          "taskforge/models.py",
+          "taskforge/models.py",
+          "taskforge/models.py",
+          "taskforge/models.py",
+          "taskforge/models.py",
+          "taskforge/models.py",
+          "taskforge/models.py"
+        ]
+      }
+    },
+    {
+      "system": "vieforge",
+      "task_id": "task3_complex",
+      "trial": 1,
+      "passed": false,
+      "score": 0.0,
+      "checks_passed": 0,
+      "checks_total": 14,
+      "elapsed_seconds": 152.12,
+      "orchestrator_in_tokens_est": 2931,
+      "orchestrator_out_tokens_est": 0,
+      "error": "TimeoutError: ",
+      "verifier_details": {
+        "exception": "TimeoutError: "
+      }
+    },
+    {
+      "system": "vieforge",
+      "task_id": "task3_complex",
+      "trial": 2,
+      "passed": false,
+      "score": 0.0,
+      "checks_passed": 0,
+      "checks_total": 14,
+      "elapsed_seconds": 152.12,
+      "orchestrator_in_tokens_est": 2931,
+      "orchestrator_out_tokens_est": 0,
+      "error": "TimeoutError: ",
+      "verifier_details": {
+        "exception": "TimeoutError: "
+      }
+    },
+    {
+      "system": "vieforge",
+      "task_id": "task3_complex",
+      "trial": 3,
+      "passed": false,
+      "score": 0.0,
+      "checks_passed": 0,
+      "checks_total": 14,
+      "elapsed_seconds": 152.12,
+      "orchestrator_in_tokens_est": 2931,
+      "orchestrator_out_tokens_est": 0,
+      "error": "TimeoutError: ",
+      "verifier_details": {
+        "exception": "TimeoutError: "
+      }
+    },
+    {
+      "system": "direct-openai",
+      "task_id": "task3_complex",
+      "trial": 1,
+      "passed": false,
+      "score": 0.7143,
+      "checks_passed": 10,
+      "checks_total": 14,
+      "elapsed_seconds": 70.55,
+      "orchestrator_in_tokens_est": 2503,
+      "orchestrator_out_tokens_est": 2113,
+      "error": "",
+      "verifier_details": {
+        "exit_code": 1,
+        "passed": 10,
+        "failed": 4,
+        "errors": 0,
+        "output_tail": "Error\n=========================== short test summary info ============================\nFAILED tests/test_eval_hidden.py::test_10_query_status_tags_and_min_priority\nFAILED tests/test_eval_hidden.py::test_11_query_sort_and_limit - AssertionErr...\nFAILED tests/test_eval_hidden.py::test_12_query_include_expired_flag - Assert...\nFAILED tests/test_eval_hidden.py::test_13_query_invalid_inputs_raise_value_error\n========================= 4 failed, 10 passed in 0.04s =========================\n\n/home/nightera/Projects/oh-my-local-mcp/.venv/lib/python3.12/site-packages/pytest_asyncio/plugin.py:306: PytestDeprecationWarning: The configuration option \"asyncio_default_fixture_loop_scope\" is unset.\nThe event loop scope for asynchronous fixtures will default to the fixture scope. Future versions of pytest-asyncio will default the loop scope for asynchronous fixtures to \"function\" scope. Set the default fixture loop scope explicitly in order to avoid unexpected behavior in the future. Valid fixture loop scopes are: \"function\", \"class\", \"module\", \"package\", \"session\". Set it to \"fixture-scope\" to keep the current behavior.\n\n  warnings.warn(PytestDeprecationWarning(_DEFAULT_FIXTURE_LOOP_SCOPE_UNSET))\n",
+        "files_extracted": [
+          "taskforge/models.py",
+          "taskforge/store.py",
+          "taskforge/scheduler.py"
+        ]
+      }
+    },
+    {
+      "system": "direct-openai",
+      "task_id": "task3_complex",
+      "trial": 2,
+      "passed": true,
+      "score": 1.0,
+      "checks_passed": 14,
+      "checks_total": 14,
+      "elapsed_seconds": 48.97,
+      "orchestrator_in_tokens_est": 2503,
+      "orchestrator_out_tokens_est": 2942,
+      "error": "",
+      "verifier_details": {
+        "exit_code": 0,
+        "passed": 14,
+        "failed": 0,
+        "errors": 0,
+        "output_tail": "_eval_hidden.py::test_10_query_status_tags_and_min_priority PASSED [ 71%]\ntests/test_eval_hidden.py::test_11_query_sort_and_limit PASSED           [ 78%]\ntests/test_eval_hidden.py::test_12_query_include_expired_flag PASSED     [ 85%]\ntests/test_eval_hidden.py::test_13_query_invalid_inputs_raise_value_error PASSED [ 92%]\ntests/test_eval_hidden.py::test_14_mark_done_unknown_raises_key_error PASSED [100%]\n\n============================== 14 passed in 0.02s ==============================\n\n/home/nightera/Projects/oh-my-local-mcp/.venv/lib/python3.12/site-packages/pytest_asyncio/plugin.py:306: PytestDeprecationWarning: The configuration option \"asyncio_default_fixture_loop_scope\" is unset.\nThe event loop scope for asynchronous fixtures will default to the fixture scope. Future versions of pytest-asyncio will default the loop scope for asynchronous fixtures to \"function\" scope. Set the default fixture loop scope explicitly in order to avoid unexpected behavior in the future. Valid fixture loop scopes are: \"function\", \"class\", \"module\", \"package\", \"session\". Set it to \"fixture-scope\" to keep the current behavior.\n\n  warnings.warn(PytestDeprecationWarning(_DEFAULT_FIXTURE_LOOP_SCOPE_UNSET))\n",
+        "files_extracted": [
+          "taskforge/models.py",
+          "taskforge/store.py",
+          "taskforge/scheduler.py",
+          "taskforge/query.py"
+        ]
+      }
+    },
+    {
+      "system": "direct-openai",
+      "task_id": "task3_complex",
+      "trial": 3,
+      "passed": true,
+      "score": 1.0,
+      "checks_passed": 14,
+      "checks_total": 14,
+      "elapsed_seconds": 41.77,
+      "orchestrator_in_tokens_est": 2503,
+      "orchestrator_out_tokens_est": 2242,
+      "error": "",
+      "verifier_details": {
+        "exit_code": 0,
+        "passed": 14,
+        "failed": 0,
+        "errors": 0,
+        "output_tail": "_eval_hidden.py::test_10_query_status_tags_and_min_priority PASSED [ 71%]\ntests/test_eval_hidden.py::test_11_query_sort_and_limit PASSED           [ 78%]\ntests/test_eval_hidden.py::test_12_query_include_expired_flag PASSED     [ 85%]\ntests/test_eval_hidden.py::test_13_query_invalid_inputs_raise_value_error PASSED [ 92%]\ntests/test_eval_hidden.py::test_14_mark_done_unknown_raises_key_error PASSED [100%]\n\n============================== 14 passed in 0.02s ==============================\n\n/home/nightera/Projects/oh-my-local-mcp/.venv/lib/python3.12/site-packages/pytest_asyncio/plugin.py:306: PytestDeprecationWarning: The configuration option \"asyncio_default_fixture_loop_scope\" is unset.\nThe event loop scope for asynchronous fixtures will default to the fixture scope. Future versions of pytest-asyncio will default the loop scope for asynchronous fixtures to \"function\" scope. Set the default fixture loop scope explicitly in order to avoid unexpected behavior in the future. Valid fixture loop scopes are: \"function\", \"class\", \"module\", \"package\", \"session\". Set it to \"fixture-scope\" to keep the current behavior.\n\n  warnings.warn(PytestDeprecationWarning(_DEFAULT_FIXTURE_LOOP_SCOPE_UNSET))\n",
+        "files_extracted": [
+          "taskforge/models.py",
+          "taskforge/store.py",
+          "taskforge/scheduler.py",
+          "taskforge/query.py"
+        ]
+      }
+    }
+  ]
+}

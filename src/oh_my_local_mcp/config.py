@@ -41,6 +41,8 @@ class Settings:
     default_command_timeout: int
     max_file_bytes: int
     max_tool_output_chars: int
+    max_output_chars: int
+    max_reasoning_chars: int
     benchmark_base_url: str
     cache_dir: str
 
@@ -62,6 +64,8 @@ class Settings:
             default_command_timeout=_env_int("LOCAL_LLM_CMD_TIMEOUT", 45),
             max_file_bytes=_env_int("LOCAL_LLM_MAX_FILE_BYTES", 512_000),
             max_tool_output_chars=_env_int("LOCAL_LLM_MAX_TOOL_OUTPUT_CHARS", 12_000),
+            max_output_chars=_env_int("LOCAL_LLM_MAX_OUTPUT_CHARS", 32_000),
+            max_reasoning_chars=_env_int("LOCAL_LLM_MAX_REASONING_CHARS", 24_000),
             benchmark_base_url=benchmark_base_url,
             cache_dir=cache_dir,
         )

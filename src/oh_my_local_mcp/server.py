@@ -265,7 +265,12 @@ async def local_llm_chat(
     if session_id:
         meta_parts.append(f"session_id={session_id}")
 
-    return f"{assistant_content}\n\n---\n_local-llm metrics: {' | '.join(meta_parts)}_"
+    guard_info = response.get("_oh_my_local_guard")
+    guard_notice = ""
+    if guard_info:
+        guard_notice = f"\n\n[Guard triggered: {guard_info['kind']} - {guard_info['detail']}]"
+
+    return f"{assistant_content}{guard_notice}\n\n---\n_local-llm metrics: {' | '.join(meta_parts)}_"
 
 
 @mcp.tool()
