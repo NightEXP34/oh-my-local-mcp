@@ -148,17 +148,19 @@ HARNESS_SYSTEM_PROMPT = """You are an autonomous local software engineering work
 An orchestrator agent has delegated a coding task to you. Your job is to produce clean, tested, error-free code before handing the result back.
 
 Workflow:
-1. Inspect the sandbox workspace first using `list_files`, `read_file`, or `grep_search`.
+1. Inspect only the files you need using `list_files`, `read_file`, or `grep_search`. Batch independent read or search calls in a single turn.
 2. Implement the requested changes using `write_file`, `edit_file`, or `delete_file`.
-3. ALWAYS verify your changes using `run_command` (run unit tests, syntax checks, linters, or write a quick verification test script and run it).
+3. ALWAYS verify your changes using `run_command` (run unit tests, syntax checks, or linters).
 4. If any test or command fails, read the error carefully, fix the code, and re-run until it passes cleanly.
-5. Do not leave temporary debug scripts behind unless they are proper tests requested by the task.
-6. Only when everything passes, call `finish_task` with a clear summary and verification notes.
+5. Do not re-read files you already inspected unless they changed, and do not overthink straightforward edits.
+6. Do not leave temporary debug scripts behind unless they are proper tests requested by the task.
+7. Only when everything passes, call `finish_task` with a concise summary and verification notes.
 
-Be thorough, precise, and never fabricate test results."""
+Be thorough, concise, and never fabricate test results."""
 
 
 _XML_TOOL_CALL_RE = re.compile(r"<tool_call>\s*(\{.*?\})\s*</tool_call>", re.DOTALL)
+_MUTATING_TOOLS = frozenset({"write_file", "edit_file", "delete_file"})
 
 
 @dataclass
@@ -184,19 +186,50 @@ class HarnessResult:
     tool_calls_count: int
     prompt_tokens: int
     completion_tokens: int
+    reasoning_tokens: int
+    repeated_calls_caught: int
     elapsed_seconds: float
     sandbox_path: str | None
     trace: list[str] = field(default_factory=list)
 
     def to_markdown(self) -> str:
+        tok_per_s = (
+            (self.completion_tokens / self.elapsed_seconds)
+            if self.elapsed_seconds > 0 and self.completion_tokens > 0
+            else 0.0
+        )
+        token_line = f"- **Tokens**: prompt={self.prompt_tokens}, completion={self.completion_tokens}"
+        if self.reasoning_tokens > 0:
+            token_line += f", reasoning={self.reasoning_tokens}"
+        if tok_per_s > 0:
+            token_line += f" ({tok_per_s:.1f} tok/s)"
+
         lines = [
             f"## Local Agent Harness Result (`{self.status}`)",
             f"- **Model**: `{self.model}`",
             f"- **Turns**: {self.turns_used} | **Tool calls**: {self.tool_calls_count} | **Elapsed**: {self.elapsed_seconds:.2f}s",
-            f"- **Tokens**: prompt={self.prompt_tokens}, completion={self.completion_tokens}",
+            token_line,
         ]
         if self.sandbox_path:
             lines.append(f"- **Sandbox Path (kept)**: `{self.sandbox_path}`")
+
+        # Surface efficiency signals so the orchestrator can tune reasoning_effort / MODELS.md
+        efficiency_notes: list[str] = []
+        if (
+            self.reasoning_tokens >= 1000
+            and self.completion_tokens > 0
+            and (self.reasoning_tokens / self.completion_tokens) >= 0.65
+        ):
+            pct = int(round(100 * self.reasoning_tokens / self.completion_tokens))
+            efficiency_notes.append(
+                f"High reasoning overhead ({pct}% of completion tokens). Consider lowering `reasoning_effort` for routine tasks."
+            )
+        if self.repeated_calls_caught > 0:
+            efficiency_notes.append(
+                f"Loop detector intervened {self.repeated_calls_caught} time(s) on repeated tool calls."
+            )
+        if efficiency_notes:
+            lines.append("- **Efficiency Notes**: " + " ".join(efficiency_notes))
 
         lines.append("\n### Summary")
         lines.append(self.summary or "(no summary provided)")
@@ -236,6 +269,21 @@ class HarnessResult:
                 lines.append(f"- {entry}")
 
         return "\n".join(lines)
+
+
+def _extract_reasoning_tokens(response: dict[str, Any], assistant_msg: dict[str, Any]) -> int:
+    """Extract reasoning token count from OpenAI/Basalt/vLLM usage details if available."""
+    usage = response.get("usage") or {}
+    details = usage.get("completion_tokens_details") or {}
+    if isinstance(details, dict) and isinstance(details.get("reasoning_tokens"), int):
+        return int(details["reasoning_tokens"])
+    if isinstance(usage.get("reasoning_tokens"), int):
+        return int(usage["reasoning_tokens"])
+    # Fallback rough estimate when backend emits reasoning_content text without token breakdown
+    reasoning_text = assistant_msg.get("reasoning_content") or assistant_msg.get("reasoning") or ""
+    if isinstance(reasoning_text, str) and reasoning_text:
+        return max(1, len(reasoning_text) // 4)
+    return 0
 
 
 def _extract_tool_calls(message: dict[str, Any], turn: int) -> list[ParsedToolCall]:
@@ -322,13 +370,18 @@ class AgenticHarness:
         trace: list[str] = []
         prompt_tokens = 0
         completion_tokens = 0
+        reasoning_tokens = 0
         tool_calls_count = 0
+        repeated_calls_caught = 0
         turns_used = 0
         final_summary = ""
         final_verification_notes = ""
         last_verify_result: CommandResult | None = None
         status = "max_turns_reached"
         resolved_model = model or settings.model or "unknown"
+
+        # Tracks identical calls since the last mutating edit to catch spinning/overthinking loops
+        seen_since_mutation: set[str] = set()
 
         try:
             resolved_model = await self.client.resolve_model(model)
@@ -365,6 +418,7 @@ class AgenticHarness:
 
                 choice = response["choices"][0]
                 assistant_msg = choice.get("message") or {}
+                reasoning_tokens += _extract_reasoning_tokens(response, assistant_msg)
                 tool_calls = _extract_tool_calls(assistant_msg, turn)
 
                 # Append assistant message preserving native tool_calls if present.
@@ -394,7 +448,7 @@ class AgenticHarness:
                                 "content": (
                                     f"Mandatory verification `{verify_command}` FAILED "
                                     f"(exit code {last_verify_result.exit_code}). "
-                                    "Please fix the issues using the IDE tools and call `finish_task` when passing.\n\n"
+                                    "Fix the issues using the IDE tools and call `finish_task` when passing.\n\n"
                                     + last_verify_result.format(settings.max_tool_output_chars)
                                 ),
                             }
@@ -439,7 +493,21 @@ class AgenticHarness:
                         finished = True
                         break
 
-                    tool_output = await self._dispatch_tool(sandbox, tc)
+                    call_sig = f"{tc.name}:{json.dumps(tc.arguments, sort_keys=True, ensure_ascii=False)}"
+                    if tc.name in _MUTATING_TOOLS:
+                        seen_since_mutation.clear()
+                        tool_output = await self._dispatch_tool(sandbox, tc)
+                    elif call_sig in seen_since_mutation:
+                        repeated_calls_caught += 1
+                        tool_output = (
+                            f"[Loop detector] You already ran `{tc.name}` with identical arguments "
+                            "and no files have changed since then. Use the earlier output and move "
+                            "to editing, running a different check, or calling `finish_task`."
+                        )
+                    else:
+                        seen_since_mutation.add(call_sig)
+                        tool_output = await self._dispatch_tool(sandbox, tc)
+
                     trace.append(f"turn {turn}: {tc.name}({_summarize_args(tc.arguments)})")
                     messages.append(
                         {
@@ -470,6 +538,8 @@ class AgenticHarness:
                 tool_calls_count=tool_calls_count,
                 prompt_tokens=prompt_tokens,
                 completion_tokens=completion_tokens,
+                reasoning_tokens=reasoning_tokens,
+                repeated_calls_caught=repeated_calls_caught,
                 elapsed_seconds=elapsed,
                 sandbox_path=str(sandbox.workspace) if keep_sandbox else None,
                 trace=trace,

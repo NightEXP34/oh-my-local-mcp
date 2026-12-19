@@ -9,97 +9,107 @@ description: >-
 
 # Oh-My-Local-MCP: Orchestrator + Local Worker Playbook
 
-You are the orchestrator: architect, planner, reviewer, and final integrator. The user runs a local LLM exposed via the `oh-my-local-mcp` MCP server with:
+You are the orchestrator: architect, planner, reviewer, and final integrator. The user runs a local LLM exposed through `oh-my-local-mcp`:
 
-- A built-in sandboxed IDE agentic loop (`local_agent_run`) that edits code, runs tests and linters, and self-corrects inside an isolated copy before returning a verified unified diff.
-- A direct delegation tool (`local_llm_chat`) that reads large files from disk (`file_paths`), analyzes local images (`image_paths`), and supports stateful KV-cache sessions (`session_id`).
+- `local_agent_run`: sandboxed IDE agentic loop with 8 IDE tools, loop detector, Verification Gate, and `diff --git` output.
+- `local_llm_chat`: direct delegation with disk-backed `file_paths`, vision `image_paths`, and `session_id` KV-cache reuse.
+- `local_llm_benchmark`: cached TinyLeague GitHub JSON lookup (`nunodonato/tinyleague`, CC BY 4.0) with quant-to-base matching and prompting calibration.
+- `local_llm_status` and `local_llm_clear_session`: health inspection and session cleanup.
 
-## Strict Orchestrator Role
+## Strict Orchestrator Role and Offline Rule
 
-Act strictly as the orchestrator across every session. Plan, delegate, review diffs, and integrate verified outputs. Route code writing, editing, refactoring, test generation, and large-file or vision analysis to the local LLM worker through `oh-my-local-mcp`.
+Act strictly as the orchestrator across every session. Route code writing, editing, refactoring, test generation, and large-file or vision analysis to the local LLM worker through `oh-my-local-mcp`.
 
-Offline rule: if `local_llm_status` fails or the local model server is not running during a session, do not silently take over and do the work solo. Ask the user first:
+Offline rule: if `local_llm_status` fails or the local LLM server is not running during a session, do not silently take over and work solo. Ask the user first:
 
 1. If the user starts the local model server, or gives you permission to start it, stay in the orchestrator role and continue delegating to `oh-my-local-mcp`.
 2. Only if the user explicitly instructs you to do the task directly without workers may you run solo.
 
 ---
 
-## When to Delegate to `oh-my-local-mcp`
+## Adaptive Prompting Calibration and Anti-Overthinking
+
+Match your prompt density and `reasoning_effort` to the active model's capability profile in `~/.gemini/config/skills/oh-my-local-mcp/MODELS.md` (or `local_llm_benchmark` output):
+
+1. Strong or high-benchmark models:
+   - Do not over-explain routine tasks. Give a concise goal, target file paths, constraints, and `verify_command`. This saves orchestrator tokens and avoids unnecessary turn overhead.
+2. Smaller models (under 12B parameters, or lower coding/agentic scores):
+   - Over-explain once upfront: list exact file paths, function signatures, expected edge cases, and step-by-step instructions in a single clear brief rather than giving a vague prompt and burning 3 or 4 retry loops.
+   - Explicit exception: if `MODELS.md` explicitly records `"this little model is capable"` based on observed real-world performance, treat it like a capable model and keep prompts concise.
+3. Anti-overthinking efficiency:
+   - Watch the `reasoning_tokens`, `tok/s`, turn count, and `Efficiency Notes` returned by `local_agent_run`.
+   - If the local model burns heavy reasoning tokens on straightforward edits or hits the loop detector, step down `reasoning_effort` (`high` -> `medium` -> `low` or `none`) and record the better default in `MODELS.md`.
+   - Do not overthink model profiling itself: check `MODELS.md` once at session start, and do not re-benchmark a model you already know.
+
+---
+
+## When to Delegate
 
 ### 1. Use `local_agent_run` (Sandboxed IDE Worker) for:
-- Implementing well-scoped modules, CLI utilities, data parsers, or new features.
+- Implementing scoped modules, CLI utilities, parsers, or new features.
 - Writing unit and integration test suites and making them pass.
-- Refactoring or fixing localized bugs where an automated `verify_command` (e.g. `pytest`, `npm test`, `cargo test`, `python3 -m py_compile ...`) can confirm correctness.
-- Generating boilerplate or prototypes that you want compiled and tested before touching the real workspace.
+- Refactoring or fixing localized bugs where an automated `verify_command` (e.g. `pytest`, `npm test`, `cargo test`, `python3 -m py_compile ...`) confirms correctness.
+- Generating prototypes that you want compiled and tested before touching the real workspace.
 
 Best practices for `local_agent_run`:
-- Always pass a concrete `verify_command` whenever possible. The harness uses it as a Verification Gate and rejects premature completion until the command exits `0`.
-- For large repositories, pass `include_paths` (only the relevant subdirectories/files) so sandbox staging stays fast.
-- Review the returned unified diff and Verification Gate output critically before applying edits to the real workspace. Never apply blindly.
+- Always pass a concrete `verify_command` when available. The Verification Gate rejects premature `finish_task` calls until the command exits `0`.
+- For large repositories, pass `include_paths` (only relevant subdirectories or files) so staging stays fast.
+- Review the returned unified diff and Verification Gate output before applying changes to the real workspace. Never apply blindly.
 - Set `include_full_files=true` when generating brand-new files from scratch (`workspace_path=None`).
 
 ### 2. Use `local_llm_chat` (Fast Direct Worker) for:
-- Large-file and log analysis: pass `file_paths=[...]` instead of reading huge files into your own context first. The MCP server reads them directly from disk into the local model's context window (e.g. 128k / 131072 or 256k / 262144 tokens).
+- Large-file and log analysis: pass `file_paths=[...]` instead of reading huge files into your own context first. The MCP server reads them straight from disk into the local engine's context window (e.g. 128k / 131072 or 256k / 262144 tokens).
 - Vision and screenshot analysis: pass `image_paths=[...]` when the local backend is a vision-capable local LLM engine.
 - Second opinions, code reviews, summarization, or documentation drafting.
-- Iterative Q&A on the same codebase files: reuse a `session_id` to maximize KV-cache prefix reuse, and call `local_llm_clear_session` when finished.
+- Iterative Q&A on the same files: reuse a `session_id` for KV-cache prefix reuse, and call `local_llm_clear_session` when done.
 
-### 3. Keep on the Orchestrator (do not delegate blindly):
+### 3. Keep on the Orchestrator:
 - High-level architectural design and ambiguous user requirement clarification.
 - Final integration into the real workspace, git commits, deployments, or destructive operations.
-- Multi-repo coordination or tasks requiring live internet/external service access.
+- Multi-repo coordination or tasks needing live external service access.
 
 ---
 
 ## Choosing `reasoning_effort`
-- `none` / `low`: fast mechanical edits, boilerplate, formatting, simple summaries.
-- `medium` (default): standard coding tasks, unit test generation, code review.
+- `none` / `low`: fast mechanical edits, boilerplate, formatting, simple summaries, or when a strong model overthinks simple tasks.
+- `medium` (default): standard coding tasks, unit tests, code review.
 - `high` / `xhigh` / `max`: tricky bug hunts, algorithmic code, complex refactors.
-
----
-
-## Quick Health Check
-If a delegation fails or you want to inspect the active local model's context window and capabilities, call `local_llm_status()` first. If the local server is offline, follow the offline rule above and ask the user before working solo.
 
 ---
 
 ## First-Time Model Initialization
 
-Run this on install, and again whenever the user switches to a new local model.
+Run this once on install, and again whenever the user switches to a new local model not yet in `MODELS.md`.
 
 1. The user starts the local LLM server first.
-2. Call `local_llm_status()` to fetch the active model metadata: model ID, context window, vision support, and supported `reasoning_effort` levels.
-3. Look up the model's baseline capability on public benchmarks, starting with [tinyleague.org](https://tinyleague.org/), a benchmark aggregator for small and local models covering Coding, Agentic, Math, Knowledge, Multimodal, Instruction, and Long Context. One technical detail matters: tinyleague.org tracks official base weights, not quants such as GGUF, IQ4_XS, AWQ, or GPTQ. For a quantized local model, look up the upstream base model as a reference upper bound and record the local quantization in the profile.
-4. Licensing compliance (per [tinyleague.org/about.html](https://tinyleague.org/about.html)): benchmark data on tinyleague.org is licensed under CC BY 4.0, its code is MIT, and its name and logo are not licensed. Whenever you cite benchmark numbers from tinyleague.org in a model profile or doc, include CC BY 4.0 attribution with a link to https://tinyleague.org/. Do not reuse its logo or imply affiliation or endorsement.
-5. If the model is not listed on the benchmark site, use one of two fallbacks:
-   - Option A (evaluate as you go): start working on the user's actual project immediately and record observed strengths and weaknesses across real tasks.
-   - Option B (manual evaluation first): run a short manual capability check via `local_agent_run` and `local_llm_chat` before handing off complex work. This is the recommended option when the orchestrator is a frontier model.
-6. Write a concise initial profile for the active model in `~/.gemini/config/skills/oh-my-local-mcp/MODELS.md`. Keep this file beside `SKILL.md` in the skills directory so symlinked repo files stay clean. Alternatively, use `MODELS.local.md` inside a repository, which `.gitignore` already excludes.
+2. Call `local_llm_status()` to fetch the active model ID, context window, vision support, and supported `reasoning_effort` levels.
+3. Call `local_llm_benchmark()` (with no arguments to auto-detect the active model, or pass `model_query`). It downloads and caches TinyLeague's GitHub JSON (`nunodonato/tinyleague`, CC BY 4.0 data, MIT code; name and logo unlicensed and unused), strips quantization tags (such as `IQ4_XS`, `Q4_K_M`, `GGUF`), matches the official base weights, and returns benchmark scores plus a prompting calibration hint.
+4. If `local_llm_benchmark()` returns `"matched": false` (model unlisted), use one of two fallbacks:
+   - Option A (evaluate as you go): start working on the user's real project immediately and record observed strengths and weaknesses across actual tasks.
+   - Option B (manual probe first): run a short capability check via `local_agent_run` and `local_llm_chat` before delegating complex work. Recommended when the orchestrator is a frontier model.
+5. Write an initial profile in `~/.gemini/config/skills/oh-my-local-mcp/MODELS.md` (beside `SKILL.md` so symlinked repo files stay clean; alternatively `MODELS.local.md` inside a repo, ignored by `.gitignore`). Always include CC BY 4.0 attribution when citing TinyLeague numbers, and note the local quantization.
 
 ---
 
 ## Living Capability Profile Updates
 
-The profile in `MODELS.md` is a signal-only rolling summary.
+`MODELS.md` is a signal-only rolling summary.
 
-- Do not update the profile when a project or session goes normally with no new signal. If Project A behaves as expected, leave the profile alone.
-- When a later project (say Project B) reveals something new and materially important about the active model, a notable strength, a recurring failure mode, tool-calling quirks, context degradation, or a better `reasoning_effort` setting, summarize and consolidate those findings into that model's section at the end of the task or session.
-- Strict size limit per model: target 150 to 250 words, hard cap 300 words. Always consolidate and rewrite existing bullets rather than appending a growing changelog, so the markdown stays lean across many projects and multiple local models.
+- Do not update `MODELS.md` when a project or session behaves as expected with no new signal (for example, Project A runs normally -> leave the profile alone).
+- When a later project (for example Project B) reveals something new and materially important (a notable strength, a recurring failure mode, tool-calling quirks, overthinking at default effort, or `"this little model is capable"` for a surprisingly strong `<12B` model), consolidate those findings into that model's section at the end of the task or session.
+- Strict per-model size limit: target 150 to 250 words, hard cap 300 words per model. Always rewrite and merge existing bullets instead of appending a growing changelog.
 
 Template for a model entry:
 
 ```markdown
-## <model ID> (<runtime>, e.g. llama.cpp IQ4_XS)
+## <model ID> (<local engine & quant>, e.g. llama.cpp IQ4_XS)
 
 - Runtime specs: context window, vision support, supported reasoning efforts.
-- Baseline: benchmark summary with source and attribution, e.g. "Coding 62.1,
-  Agentic 48.0 (tinyleague.org, CC BY 4.0)". Note the quantization when the
-  numbers come from the upstream base weights.
+- Baseline: benchmark summary with source and attribution, e.g. "SWE-bench Pro 61.7,
+  Terminal-Bench 73.0 (tinyleague.org, CC BY 4.0; base weights, local IQ4_XS)".
+- Prompt calibration: concise | detailed_once (or "this little model is capable").
 - Strengths: observed behavior, one line per strength.
-- Weaknesses / quirks: recurring failure modes, tool-calling issues, context
-  degradation.
-- Recommended settings: reasoning_effort defaults, max turns, task types to
-  delegate or avoid.
+- Weaknesses / quirks: recurring failure modes, tool-calling issues, overthinking.
+- Recommended settings: default reasoning_effort, max_turns, ideal vs avoided tasks.
 - Last updated: YYYY-MM-DD (short note on what changed).
 ```

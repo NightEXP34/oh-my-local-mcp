@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass
+from pathlib import Path
 
 
 def _env_int(name: str, default: int) -> int:
@@ -26,6 +27,9 @@ def _env_float(name: str, default: float) -> float:
         return default
 
 
+DEFAULT_TINYLEAGUE_BASE_URL = "https://raw.githubusercontent.com/nunodonato/tinyleague/main/data"
+
+
 @dataclass(frozen=True)
 class Settings:
     base_url: str
@@ -37,12 +41,17 @@ class Settings:
     default_command_timeout: int
     max_file_bytes: int
     max_tool_output_chars: int
+    benchmark_base_url: str
+    cache_dir: str
 
     @classmethod
     def from_env(cls) -> "Settings":
         base_url = os.getenv("LOCAL_LLM_BASE_URL", "http://127.0.0.1:8080").rstrip("/")
         model = os.getenv("LOCAL_LLM_MODEL", "").strip() or None
         api_key = os.getenv("LOCAL_LLM_API_KEY", "").strip() or None
+        benchmark_base_url = os.getenv("LOCAL_LLM_BENCHMARK_BASE_URL", DEFAULT_TINYLEAGUE_BASE_URL).rstrip("/")
+        default_cache = str(Path.home() / ".cache" / "oh-my-local-mcp")
+        cache_dir = os.getenv("LOCAL_LLM_CACHE_DIR", default_cache).strip() or default_cache
         return cls(
             base_url=base_url,
             model=model,
@@ -53,4 +62,6 @@ class Settings:
             default_command_timeout=_env_int("LOCAL_LLM_CMD_TIMEOUT", 45),
             max_file_bytes=_env_int("LOCAL_LLM_MAX_FILE_BYTES", 512_000),
             max_tool_output_chars=_env_int("LOCAL_LLM_MAX_TOOL_OUTPUT_CHARS", 12_000),
+            benchmark_base_url=benchmark_base_url,
+            cache_dir=cache_dir,
         )

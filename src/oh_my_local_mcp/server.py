@@ -8,6 +8,7 @@ from typing import Any, Literal
 
 from mcp.server.mcpserver import MCPServer
 
+from .benchmarks import TinyLeagueClient
 from .client import (
     LocalLLMClient,
     LocalLLMError,
@@ -23,34 +24,37 @@ mcp = MCPServer(
     "oh-my-local-mcp",
     instructions=(
         "Local LLM agentic coding harness (ohmypi-style) over MCP. "
-        "Use `local_agent_run` to delegate implementation, refactoring, bug-fixing, or test-writing "
-        "tasks to the local LLM inside an isolated sandboxed IDE where it edits, runs tests, and fixes "
-        "errors before handing back a verified diff. Use `local_llm_chat` for fast analysis, large-file "
-        "reading via `file_paths`, vision via `image_paths`, or multi-turn `session_id` conversations."
+        "Use `local_llm_status` to inspect the active local model, `local_llm_benchmark` to fetch "
+        "baseline capability scores and prompting calibration from TinyLeague JSON (CC BY 4.0), "
+        "`local_agent_run` to delegate coding/refactoring/tests inside an isolated sandboxed IDE "
+        "with a Verification Gate, and `local_llm_chat` for fast analysis, disk `file_paths`, "
+        "vision `image_paths`, or multi-turn `session_id` conversations."
     ),
 )
 
 _settings = Settings.from_env()
 _client = LocalLLMClient(_settings)
 _harness = AgenticHarness(_client)
+_benchmarks = TinyLeagueClient(_settings)
 _sessions: dict[str, list[dict[str, Any]]] = {}
 
 
-def _refresh_runtime() -> tuple[Settings, LocalLLMClient, AgenticHarness]:
+def _refresh_runtime() -> tuple[Settings, LocalLLMClient, AgenticHarness, TinyLeagueClient]:
     """Allow runtime env reconfiguration (useful in tests)."""
-    global _settings, _client, _harness
+    global _settings, _client, _harness, _benchmarks
     current = Settings.from_env()
     if current != _settings:
         _settings = current
         _client = LocalLLMClient(_settings)
         _harness = AgenticHarness(_client)
-    return _settings, _client, _harness
+        _benchmarks = TinyLeagueClient(_settings)
+    return _settings, _client, _harness, _benchmarks
 
 
 @mcp.tool()
 async def local_llm_status() -> str:
     """Check health, loaded model, context length, vision support, reasoning efforts, and active sessions."""
-    settings, client, _ = _refresh_runtime()
+    settings, client, _, _ = _refresh_runtime()
     health = await client.health()
     models_error: str | None = None
     models: list[dict[str, Any]] = []
@@ -69,6 +73,51 @@ async def local_llm_status() -> str:
     if models_error:
         payload["models_error"] = models_error
     return json.dumps(payload, indent=2, ensure_ascii=False)
+
+
+@mcp.tool()
+async def local_llm_benchmark(
+    model_query: str | None = None,
+    refresh: bool = False,
+) -> str:
+    """
+    Look up baseline benchmarks and prompting calibration for a local model from TinyLeague's GitHub JSON.
+
+    Automatically detects the active model from the local LLM server when `model_query` is omitted,
+    normalizes quantization tags (e.g. IQ4_XS, Q4_K_M, GGUF) to match official base weights, caches
+    the dataset locally for 24h, and returns CC BY 4.0 attribution plus delegation calibration hints.
+    """
+    _, client, _, benchmarks = _refresh_runtime()
+    query = (model_query or "").strip()
+    if not query:
+        try:
+            query = await client.resolve_model()
+        except LocalLLMError as exc:
+            return json.dumps(
+                {
+                    "matched": False,
+                    "error": f"Could not auto-detect active model from local server: {exc}",
+                    "hint": "Start the local LLM server or pass `model_query` explicitly.",
+                },
+                indent=2,
+            )
+    try:
+        result = await benchmarks.lookup(query, refresh=refresh)
+        return json.dumps(result, indent=2, ensure_ascii=False)
+    except Exception as exc:
+        return json.dumps(
+            {
+                "matched": False,
+                "query": query,
+                "error": str(exc),
+                "fallback_options": [
+                    "Option A (evaluate as you go): start working on the real project and record strengths/weaknesses in MODELS.md.",
+                    "Option B (manual probe): run a short capability check via local_agent_run/local_llm_chat first.",
+                ],
+            },
+            indent=2,
+            ensure_ascii=False,
+        )
 
 
 @mcp.tool()
@@ -106,7 +155,7 @@ async def local_agent_run(
         include_full_files: If true, include full contents of created/modified files in the report.
         keep_sandbox: If true, preserve the temporary sandbox folder on disk and return its path.
     """
-    _, _, harness = _refresh_runtime()
+    _, _, harness, _ = _refresh_runtime()
     try:
         result = await harness.run(
             task=task,
@@ -146,7 +195,7 @@ async def local_llm_chat(
     window to save orchestrator tokens, local image analysis (`image_paths`) for vision-enabled
     backends, and stateful multi-turn KV-cache reuse (`session_id`).
     """
-    settings, client, _ = _refresh_runtime()
+    settings, client, _, _ = _refresh_runtime()
     start = time.monotonic()
 
     prompt_text = prompt

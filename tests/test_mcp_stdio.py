@@ -41,6 +41,7 @@ async def test_mcp_stdio_handshake_and_tools() -> None:
                 tool_names = {t.name for t in tools_resp.tools}
                 assert tool_names == {
                     "local_llm_status",
+                    "local_llm_benchmark",
                     "local_agent_run",
                     "local_llm_chat",
                     "local_llm_clear_session",

@@ -105,6 +105,8 @@ def _make_settings(base_url: str) -> Settings:
         default_command_timeout=15,
         max_file_bytes=512_000,
         max_tool_output_chars=12_000,
+        benchmark_base_url="http://127.0.0.1:9",
+        cache_dir="/tmp/oh-my-local-mcp-test-cache",
     )
 
 
@@ -338,3 +340,62 @@ async def test_local_llm_chat_files_vision_and_sessions(
 
         cleared = await server.local_llm_clear_session("sess1")
         assert "Cleared session 'sess1'" in cleared
+
+
+async def test_harness_loop_detector_and_reasoning_telemetry() -> None:
+    def looping_llm(req: dict[str, Any], idx: int) -> dict[str, Any]:
+        if idx in (0, 1):
+            # Repeat the exact same list_files call twice in a row
+            return {
+                "choices": [
+                    {
+                        "message": {
+                            "role": "assistant",
+                            "content": "",
+                            "tool_calls": [
+                                {
+                                    "id": f"c_{idx}",
+                                    "type": "function",
+                                    "function": {"name": "list_files", "arguments": json.dumps({"path": "."})},
+                                }
+                            ],
+                        }
+                    }
+                ],
+                "usage": {
+                    "prompt_tokens": 50,
+                    "completion_tokens": 1200,
+                    "completion_tokens_details": {"reasoning_tokens": 1000},
+                },
+            }
+        # On turn 3, confirm the loop detector intervened in the previous tool output
+        assert "[Loop detector]" in req["messages"][-1]["content"]
+        return {
+            "choices": [
+                {
+                    "message": {
+                        "role": "assistant",
+                        "content": "",
+                        "tool_calls": [
+                            {
+                                "id": "c_done",
+                                "type": "function",
+                                "function": {"name": "finish_task", "arguments": json.dumps({"summary": "Stopped looping"})},
+                            }
+                        ],
+                    }
+                }
+            ],
+            "usage": {"prompt_tokens": 60, "completion_tokens": 20},
+        }
+
+    with MockLLMServer(looping_llm) as mock:
+        harness = AgenticHarness(LocalLLMClient(_make_settings(mock.base_url)))
+        res = await harness.run(task="Inspect workspace and finish.")
+
+    assert res.status == "completed"
+    assert res.repeated_calls_caught == 1
+    assert res.reasoning_tokens == 2000
+    md = res.to_markdown()
+    assert "High reasoning overhead" in md
+    assert "Loop detector intervened 1 time(s)" in md

@@ -416,7 +416,8 @@ class SandboxIDE:
                 )
             )
             if lines:
-                diff_chunks.append("".join(lines).rstrip("\n"))
+                header = f"diff --git a/{rel} b/{rel}\n"
+                diff_chunks.append(header + "".join(lines).rstrip("\n"))
 
         return SandboxDiff(
             created=created,
