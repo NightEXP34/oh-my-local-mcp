@@ -1,0 +1,536 @@
+"""Agentic coding harness loop (ohmypi-style) running a local LLM inside SandboxIDE."""
+
+from __future__ import annotations
+
+import json
+import re
+import time
+from dataclasses import dataclass, field
+from typing import Any
+
+from .client import LocalLLMClient
+from .sandbox import CommandResult, SandboxIDE
+
+
+IDE_TOOLS_SCHEMA: list[dict[str, Any]] = [
+    {
+        "type": "function",
+        "function": {
+            "name": "list_files",
+            "description": "List files and directories inside the sandbox workspace.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string", "description": "Relative directory path (default '.')."},
+                    "max_depth": {"type": "integer", "description": "Max directory depth (default 4)."},
+                },
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "read_file",
+            "description": "Read a text file from the sandbox with line numbers.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string", "description": "Relative file path inside sandbox."},
+                    "start_line": {"type": "integer", "description": "1-based start line (default 1)."},
+                    "end_line": {"type": "integer", "description": "1-based end line inclusive (default 250)."},
+                },
+                "required": ["path"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "write_file",
+            "description": "Create or overwrite a file inside the sandbox workspace.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string", "description": "Relative file path inside sandbox."},
+                    "content": {"type": "string", "description": "Complete file content."},
+                },
+                "required": ["path", "content"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "edit_file",
+            "description": "Replace exact text in an existing file inside the sandbox.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string", "description": "Relative file path inside sandbox."},
+                    "old_text": {"type": "string", "description": "Exact existing text to replace."},
+                    "new_text": {"type": "string", "description": "Replacement text."},
+                    "replace_all": {"type": "boolean", "description": "Replace all matches (default false)."},
+                },
+                "required": ["path", "old_text", "new_text"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "delete_file",
+            "description": "Delete a file inside the sandbox workspace.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string", "description": "Relative file path to delete."},
+                },
+                "required": ["path"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "grep_search",
+            "description": "Search for a regex pattern across files in the sandbox.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "pattern": {"type": "string", "description": "Regex pattern to search for."},
+                    "path": {"type": "string", "description": "Relative file or directory path (default '.')."},
+                    "file_glob": {"type": "string", "description": "Optional filename glob filter (e.g. '*.py')."},
+                },
+                "required": ["pattern"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "run_command",
+            "description": "Run a shell command (tests, linters, compilers, scripts) inside the sandbox workspace.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "command": {"type": "string", "description": "Shell command to execute."},
+                    "timeout_seconds": {"type": "integer", "description": "Optional timeout in seconds."},
+                },
+                "required": ["command"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "finish_task",
+            "description": (
+                "Call ONLY when implementation is complete and you have tested and verified your changes "
+                "in the sandbox. If a verify_command is configured, it will be run automatically as a gate."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "summary": {"type": "string", "description": "Concise summary of what was implemented or fixed."},
+                    "verification_notes": {
+                        "type": "string",
+                        "description": "What tests/checks you ran and their outcomes.",
+                    },
+                },
+                "required": ["summary"],
+            },
+        },
+    },
+]
+
+
+HARNESS_SYSTEM_PROMPT = """You are an autonomous local software engineering worker operating inside an isolated sandboxed IDE.
+An orchestrator agent has delegated a coding task to you. Your job is to produce clean, tested, error-free code before handing the result back.
+
+Workflow:
+1. Inspect the sandbox workspace first using `list_files`, `read_file`, or `grep_search`.
+2. Implement the requested changes using `write_file`, `edit_file`, or `delete_file`.
+3. ALWAYS verify your changes using `run_command` (run unit tests, syntax checks, linters, or write a quick verification test script and run it).
+4. If any test or command fails, read the error carefully, fix the code, and re-run until it passes cleanly.
+5. Do not leave temporary debug scripts behind unless they are proper tests requested by the task.
+6. Only when everything passes, call `finish_task` with a clear summary and verification notes.
+
+Be thorough, precise, and never fabricate test results."""
+
+
+_XML_TOOL_CALL_RE = re.compile(r"<tool_call>\s*(\{.*?\})\s*</tool_call>", re.DOTALL)
+
+
+@dataclass
+class ParsedToolCall:
+    id: str
+    name: str
+    arguments: dict[str, Any]
+
+
+@dataclass
+class HarnessResult:
+    status: str  # verified_success | completed | max_turns_reached | error
+    model: str
+    summary: str
+    verification_notes: str
+    verify_result: CommandResult | None
+    created_files: list[str]
+    modified_files: list[str]
+    deleted_files: list[str]
+    unified_diff: str
+    file_contents: dict[str, str]
+    turns_used: int
+    tool_calls_count: int
+    prompt_tokens: int
+    completion_tokens: int
+    elapsed_seconds: float
+    sandbox_path: str | None
+    trace: list[str] = field(default_factory=list)
+
+    def to_markdown(self) -> str:
+        lines = [
+            f"## Local Agent Harness Result (`{self.status}`)",
+            f"- **Model**: `{self.model}`",
+            f"- **Turns**: {self.turns_used} | **Tool calls**: {self.tool_calls_count} | **Elapsed**: {self.elapsed_seconds:.2f}s",
+            f"- **Tokens**: prompt={self.prompt_tokens}, completion={self.completion_tokens}",
+        ]
+        if self.sandbox_path:
+            lines.append(f"- **Sandbox Path (kept)**: `{self.sandbox_path}`")
+
+        lines.append("\n### Summary")
+        lines.append(self.summary or "(no summary provided)")
+
+        if self.verification_notes:
+            lines.append("\n### Worker Verification Notes")
+            lines.append(self.verification_notes)
+
+        if self.verify_result is not None:
+            gate = "PASSED" if self.verify_result.exit_code == 0 else "FAILED"
+            lines.append(f"\n### Verification Gate (`{self.verify_result.command}` -> {gate})")
+            lines.append(f"```text\n{self.verify_result.format(4000)}\n```")
+
+        lines.append("\n### Changed Files")
+        if not (self.created_files or self.modified_files or self.deleted_files):
+            lines.append("(no file changes)")
+        else:
+            if self.created_files:
+                lines.append(f"- **Created**: {', '.join(f'`{f}`' for f in self.created_files)}")
+            if self.modified_files:
+                lines.append(f"- **Modified**: {', '.join(f'`{f}`' for f in self.modified_files)}")
+            if self.deleted_files:
+                lines.append(f"- **Deleted**: {', '.join(f'`{f}`' for f in self.deleted_files)}")
+
+        if self.unified_diff:
+            lines.append("\n### Unified Diff")
+            lines.append(f"```diff\n{self.unified_diff}\n```")
+
+        if self.file_contents:
+            lines.append("\n### Full File Contents")
+            for rel, content in self.file_contents.items():
+                lines.append(f"#### `{rel}`\n```\n{content}\n```")
+
+        if self.trace:
+            lines.append("\n### Execution Trace")
+            for entry in self.trace:
+                lines.append(f"- {entry}")
+
+        return "\n".join(lines)
+
+
+def _extract_tool_calls(message: dict[str, Any], turn: int) -> list[ParsedToolCall]:
+    """Extract tool calls from OpenAI native tool_calls or fallback <tool_call> XML tags."""
+    parsed: list[ParsedToolCall] = []
+
+    raw_calls = message.get("tool_calls") or []
+    if isinstance(raw_calls, list) and raw_calls:
+        for idx, tc in enumerate(raw_calls):
+            fn = tc.get("function") or {}
+            name = str(fn.get("name") or "").strip()
+            raw_args = fn.get("arguments", "{}")
+            if isinstance(raw_args, str):
+                try:
+                    args = json.loads(raw_args) if raw_args.strip() else {}
+                except json.JSONDecodeError:
+                    args = {"_raw_invalid_json": raw_args}
+            elif isinstance(raw_args, dict):
+                args = raw_args
+            else:
+                args = {}
+            call_id = str(tc.get("id") or f"call_{turn}_{idx}")
+            if name:
+                parsed.append(ParsedToolCall(id=call_id, name=name, arguments=args))
+        return parsed
+
+    # Fallback: parse Qwen-style <tool_call>{"name": ..., "arguments": ...}</tool_call>
+    content = message.get("content") or ""
+    if isinstance(content, str) and "<tool_call>" in content:
+        for idx, match in enumerate(_XML_TOOL_CALL_RE.finditer(content)):
+            try:
+                obj = json.loads(match.group(1))
+            except json.JSONDecodeError:
+                continue
+            name = str(obj.get("name") or "").strip()
+            args = obj.get("arguments")
+            if isinstance(args, str):
+                try:
+                    args = json.loads(args)
+                except json.JSONDecodeError:
+                    args = {}
+            if not isinstance(args, dict):
+                args = {}
+            if name:
+                parsed.append(ParsedToolCall(id=f"xml_call_{turn}_{idx}", name=name, arguments=args))
+    return parsed
+
+
+class AgenticHarness:
+    """Runs an iterative tool-calling loop with a local LLM inside SandboxIDE."""
+
+    def __init__(self, client: LocalLLMClient) -> None:
+        self.client = client
+
+    async def run(
+        self,
+        *,
+        task: str,
+        workspace_path: str | None = None,
+        include_paths: list[str] | None = None,
+        verify_command: str | None = None,
+        max_turns: int | None = None,
+        reasoning_effort: str | None = None,
+        temperature: float = 0.2,
+        max_tokens: int = 4096,
+        model: str | None = None,
+        keep_sandbox: bool = False,
+        include_full_files: bool = False,
+    ) -> HarnessResult:
+        settings = self.client.settings
+        turns_limit = max(1, max_turns or settings.default_max_turns)
+        effort = reasoning_effort or settings.default_reasoning_effort
+        start_time = time.monotonic()
+
+        sandbox = SandboxIDE(
+            source_path=workspace_path,
+            include_paths=include_paths,
+            max_file_bytes=settings.max_file_bytes,
+            max_output_chars=settings.max_tool_output_chars,
+            default_command_timeout=settings.default_command_timeout,
+            keep_sandbox=keep_sandbox,
+        )
+
+        trace: list[str] = []
+        prompt_tokens = 0
+        completion_tokens = 0
+        tool_calls_count = 0
+        turns_used = 0
+        final_summary = ""
+        final_verification_notes = ""
+        last_verify_result: CommandResult | None = None
+        status = "max_turns_reached"
+        resolved_model = model or settings.model or "unknown"
+
+        try:
+            resolved_model = await self.client.resolve_model(model)
+            initial_listing = sandbox.list_files(".", max_depth=3)
+
+            user_prompt_parts = [f"## Task\n{task}"]
+            if verify_command:
+                user_prompt_parts.append(
+                    f"## Mandatory Verification Command\n`{verify_command}`\n"
+                    "This command will be executed automatically when you call `finish_task` and MUST exit with code 0."
+                )
+            user_prompt_parts.append(f"## Initial Sandbox Workspace Listing\n```\n{initial_listing}\n```")
+
+            messages: list[dict[str, Any]] = [
+                {"role": "system", "content": HARNESS_SYSTEM_PROMPT},
+                {"role": "user", "content": "\n\n".join(user_prompt_parts)},
+            ]
+
+            for turn in range(1, turns_limit + 1):
+                turns_used = turn
+                response = await self.client.chat_completion(
+                    messages=messages,
+                    model=resolved_model,
+                    tools=IDE_TOOLS_SCHEMA,
+                    tool_choice="auto",
+                    reasoning_effort=effort,
+                    temperature=temperature,
+                    max_tokens=max_tokens,
+                )
+
+                usage = response.get("usage") or {}
+                prompt_tokens += int(usage.get("prompt_tokens") or 0)
+                completion_tokens += int(usage.get("completion_tokens") or 0)
+
+                choice = response["choices"][0]
+                assistant_msg = choice.get("message") or {}
+                tool_calls = _extract_tool_calls(assistant_msg, turn)
+
+                # Append assistant message preserving native tool_calls if present.
+                stored_msg: dict[str, Any] = {
+                    "role": "assistant",
+                    "content": assistant_msg.get("content") or "",
+                }
+                if assistant_msg.get("tool_calls"):
+                    stored_msg["tool_calls"] = assistant_msg["tool_calls"]
+                messages.append(stored_msg)
+
+                if not tool_calls:
+                    # Model responded with plain text instead of calling finish_task.
+                    text = (assistant_msg.get("content") or "").strip()
+                    if verify_command:
+                        last_verify_result = await sandbox.run_command(verify_command)
+                        trace.append(
+                            f"turn {turn}: auto-verify `{verify_command}` -> exit {last_verify_result.exit_code}"
+                        )
+                        if last_verify_result.exit_code == 0:
+                            final_summary = text
+                            status = "verified_success"
+                            break
+                        messages.append(
+                            {
+                                "role": "user",
+                                "content": (
+                                    f"Mandatory verification `{verify_command}` FAILED "
+                                    f"(exit code {last_verify_result.exit_code}). "
+                                    "Please fix the issues using the IDE tools and call `finish_task` when passing.\n\n"
+                                    + last_verify_result.format(settings.max_tool_output_chars)
+                                ),
+                            }
+                        )
+                        continue
+                    final_summary = text
+                    status = "completed"
+                    break
+
+                finished = False
+                for tc in tool_calls:
+                    tool_calls_count += 1
+                    if tc.name == "finish_task":
+                        summary_arg = str(tc.arguments.get("summary") or "").strip()
+                        notes_arg = str(tc.arguments.get("verification_notes") or "").strip()
+                        if verify_command:
+                            last_verify_result = await sandbox.run_command(verify_command)
+                            trace.append(
+                                f"turn {turn}: finish_task gate `{verify_command}` -> exit {last_verify_result.exit_code}"
+                            )
+                            if last_verify_result.exit_code != 0:
+                                tool_output = (
+                                    f"VERIFICATION GATE FAILED (exit code {last_verify_result.exit_code}). "
+                                    "Task is NOT complete. Inspect the output, fix the code, and retry:\n\n"
+                                    + last_verify_result.format(settings.max_tool_output_chars)
+                                )
+                                messages.append(
+                                    {
+                                        "role": "tool",
+                                        "tool_call_id": tc.id,
+                                        "name": tc.name,
+                                        "content": tool_output,
+                                    }
+                                )
+                                continue
+                            status = "verified_success"
+                        else:
+                            status = "completed"
+                        final_summary = summary_arg
+                        final_verification_notes = notes_arg
+                        trace.append(f"turn {turn}: finish_task accepted ({status})")
+                        finished = True
+                        break
+
+                    tool_output = await self._dispatch_tool(sandbox, tc)
+                    trace.append(f"turn {turn}: {tc.name}({_summarize_args(tc.arguments)})")
+                    messages.append(
+                        {
+                            "role": "tool",
+                            "tool_call_id": tc.id,
+                            "name": tc.name,
+                            "content": tool_output,
+                        }
+                    )
+
+                if finished:
+                    break
+
+            diff = sandbox.compute_diff(include_full_files=include_full_files)
+            elapsed = time.monotonic() - start_time
+            return HarnessResult(
+                status=status,
+                model=resolved_model,
+                summary=final_summary,
+                verification_notes=final_verification_notes,
+                verify_result=last_verify_result,
+                created_files=diff.created,
+                modified_files=diff.modified,
+                deleted_files=diff.deleted,
+                unified_diff=diff.unified_diff,
+                file_contents=diff.file_contents,
+                turns_used=turns_used,
+                tool_calls_count=tool_calls_count,
+                prompt_tokens=prompt_tokens,
+                completion_tokens=completion_tokens,
+                elapsed_seconds=elapsed,
+                sandbox_path=str(sandbox.workspace) if keep_sandbox else None,
+                trace=trace,
+            )
+        finally:
+            sandbox.cleanup()
+
+    async def _dispatch_tool(self, sandbox: SandboxIDE, tc: ParsedToolCall) -> str:
+        args = tc.arguments
+        if "_raw_invalid_json" in args:
+            return f"Error: Invalid JSON arguments for tool '{tc.name}': {args['_raw_invalid_json']}"
+        try:
+            if tc.name == "list_files":
+                return sandbox.list_files(
+                    path=str(args.get("path", ".")),
+                    max_depth=int(args.get("max_depth", 4)),
+                )
+            if tc.name == "read_file":
+                return sandbox.read_file(
+                    path=str(args["path"]),
+                    start_line=int(args.get("start_line", 1)),
+                    end_line=int(args.get("end_line", 250)),
+                )
+            if tc.name == "write_file":
+                return sandbox.write_file(
+                    path=str(args["path"]),
+                    content=str(args["content"]),
+                )
+            if tc.name == "edit_file":
+                return sandbox.edit_file(
+                    path=str(args["path"]),
+                    old_text=str(args["old_text"]),
+                    new_text=str(args["new_text"]),
+                    replace_all=bool(args.get("replace_all", False)),
+                )
+            if tc.name == "delete_file":
+                return sandbox.delete_file(path=str(args["path"]))
+            if tc.name == "grep_search":
+                return sandbox.grep_search(
+                    pattern=str(args["pattern"]),
+                    path=str(args.get("path", ".")),
+                    file_glob=args.get("file_glob"),
+                )
+            if tc.name == "run_command":
+                res = await sandbox.run_command(
+                    command=str(args["command"]),
+                    timeout_seconds=int(args["timeout_seconds"]) if args.get("timeout_seconds") else None,
+                )
+                return res.format(sandbox.max_output_chars)
+            return f"Error: Unknown tool '{tc.name}'."
+        except KeyError as exc:
+            return f"Error: Missing required argument {exc} for tool '{tc.name}'."
+        except Exception as exc:
+            return f"Error executing '{tc.name}': {exc}"
+
+
+def _summarize_args(args: dict[str, Any]) -> str:
+    parts: list[str] = []
+    for k, v in args.items():
+        s = repr(v)
+        if len(s) > 60:
+            s = s[:57] + "..."
+        parts.append(f"{k}={s}")
+    return ", ".join(parts)

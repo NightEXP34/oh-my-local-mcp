@@ -1,0 +1,241 @@
+"""MCP server exposing oh-my-local-mcp tools to Antigravity CLI and other MCP orchestrators."""
+
+from __future__ import annotations
+
+import json
+import time
+from typing import Any, Literal
+
+from mcp.server.mcpserver import MCPServer
+
+from .client import (
+    LocalLLMClient,
+    LocalLLMError,
+    encode_image_data_uri,
+    read_context_files,
+)
+from .config import Settings
+from .harness import AgenticHarness
+
+ReasoningEffort = Literal["none", "low", "medium", "high", "xhigh", "max"]
+
+mcp = MCPServer(
+    "oh-my-local-mcp",
+    instructions=(
+        "Local LLM agentic coding harness (ohmypi-style) over MCP. "
+        "Use `local_agent_run` to delegate implementation, refactoring, bug-fixing, or test-writing "
+        "tasks to the local LLM inside an isolated sandboxed IDE where it edits, runs tests, and fixes "
+        "errors before handing back a verified diff. Use `local_llm_chat` for fast analysis, large-file "
+        "reading via `file_paths`, vision via `image_paths`, or multi-turn `session_id` conversations."
+    ),
+)
+
+_settings = Settings.from_env()
+_client = LocalLLMClient(_settings)
+_harness = AgenticHarness(_client)
+_sessions: dict[str, list[dict[str, Any]]] = {}
+
+
+def _refresh_runtime() -> tuple[Settings, LocalLLMClient, AgenticHarness]:
+    """Allow runtime env reconfiguration (useful in tests)."""
+    global _settings, _client, _harness
+    current = Settings.from_env()
+    if current != _settings:
+        _settings = current
+        _client = LocalLLMClient(_settings)
+        _harness = AgenticHarness(_client)
+    return _settings, _client, _harness
+
+
+@mcp.tool()
+async def local_llm_status() -> str:
+    """Check health, loaded model, context length, vision support, reasoning efforts, and active sessions."""
+    settings, client, _ = _refresh_runtime()
+    health = await client.health()
+    models_error: str | None = None
+    models: list[dict[str, Any]] = []
+    try:
+        models = await client.list_models()
+    except LocalLLMError as exc:
+        models_error = str(exc)
+
+    payload: dict[str, Any] = {
+        "base_url": settings.base_url,
+        "configured_model": settings.model,
+        "health": health,
+        "models": models,
+        "active_sessions": {sid: len(msgs) for sid, msgs in _sessions.items()},
+    }
+    if models_error:
+        payload["models_error"] = models_error
+    return json.dumps(payload, indent=2, ensure_ascii=False)
+
+
+@mcp.tool()
+async def local_agent_run(
+    task: str,
+    workspace_path: str | None = None,
+    include_paths: list[str] | None = None,
+    verify_command: str | None = None,
+    max_turns: int = 14,
+    reasoning_effort: ReasoningEffort = "medium",
+    temperature: float = 0.2,
+    max_tokens: int = 4096,
+    model: str | None = None,
+    include_full_files: bool = False,
+    keep_sandbox: bool = False,
+) -> str:
+    """
+    Run the local LLM as an autonomous coding worker inside an isolated sandboxed IDE.
+
+    The local LLM inspects files, writes/edits code, runs shell commands/tests in the sandbox,
+    iteratively fixes errors, and returns a clean unified diff plus verification output.
+    The original `workspace_path` is NEVER modified directly.
+
+    Args:
+        task: Detailed engineering task (what to build, fix, refactor, or test).
+        workspace_path: Optional path to a project directory or file to copy into the sandbox.
+        include_paths: Optional relative paths inside workspace_path to stage (faster for huge repos).
+        verify_command: Optional shell command (e.g. 'pytest -q', 'npm test', 'python3 -m py_compile app.py')
+            executed as a mandatory Verification Gate before the worker is allowed to finish.
+        max_turns: Maximum agentic tool-calling turns (default 14).
+        reasoning_effort: Reasoning depth ('none', 'low', 'medium', 'high', 'xhigh', 'max').
+        temperature: Sampling temperature (default 0.2).
+        max_tokens: Max tokens per turn (default 4096).
+        model: Optional model ID override (auto-detected from /v1/models if omitted).
+        include_full_files: If true, include full contents of created/modified files in the report.
+        keep_sandbox: If true, preserve the temporary sandbox folder on disk and return its path.
+    """
+    _, _, harness = _refresh_runtime()
+    try:
+        result = await harness.run(
+            task=task,
+            workspace_path=workspace_path,
+            include_paths=include_paths,
+            verify_command=verify_command,
+            max_turns=max_turns,
+            reasoning_effort=reasoning_effort,
+            temperature=temperature,
+            max_tokens=max_tokens,
+            model=model,
+            keep_sandbox=keep_sandbox,
+            include_full_files=include_full_files,
+        )
+        return result.to_markdown()
+    except Exception as exc:
+        return f"## Local Agent Harness Error\n\nFailed to execute local agent task: {exc}"
+
+
+@mcp.tool()
+async def local_llm_chat(
+    prompt: str,
+    system_prompt: str | None = None,
+    file_paths: list[str] | None = None,
+    image_paths: list[str] | None = None,
+    reasoning_effort: ReasoningEffort = "medium",
+    temperature: float = 0.2,
+    max_tokens: int = 4096,
+    json_mode: bool = False,
+    session_id: str | None = None,
+    model: str | None = None,
+) -> str:
+    """
+    Direct chat delegation to the local LLM without spawning a sandboxed IDE.
+
+    Supports reading local files directly from disk (`file_paths`) into the local model's context
+    window to save orchestrator tokens, local image analysis (`image_paths`) for vision-enabled
+    backends, and stateful multi-turn KV-cache reuse (`session_id`).
+    """
+    settings, client, _ = _refresh_runtime()
+    start = time.monotonic()
+
+    prompt_text = prompt
+    if file_paths:
+        files_block = read_context_files(file_paths, settings.max_file_bytes)
+        prompt_text = f"{prompt}\n\n## Attached Local Files\n\n{files_block}"
+
+    if image_paths:
+        content: list[dict[str, Any]] = [{"type": "text", "text": prompt_text}]
+        for img in image_paths:
+            try:
+                uri = encode_image_data_uri(img)
+                content.append({"type": "image_url", "image_url": {"url": uri}})
+            except Exception as exc:
+                content.append({"type": "text", "text": f"[Image load error for {img}: {exc}]"})
+        user_message: dict[str, Any] = {"role": "user", "content": content}
+    else:
+        user_message = {"role": "user", "content": prompt_text}
+
+    if session_id:
+        history = _sessions.get(session_id)
+        if history is None:
+            history = []
+            if system_prompt:
+                history.append({"role": "system", "content": system_prompt})
+            _sessions[session_id] = history
+        messages = list(history) + [user_message]
+    else:
+        messages = []
+        if system_prompt:
+            messages.append({"role": "system", "content": system_prompt})
+        messages.append(user_message)
+
+    try:
+        resolved_model = await client.resolve_model(model)
+        response = await client.chat_completion(
+            messages=messages,
+            model=resolved_model,
+            reasoning_effort=reasoning_effort,
+            temperature=temperature,
+            max_tokens=max_tokens,
+            json_mode=json_mode,
+        )
+    except LocalLLMError as exc:
+        return f"Local LLM error: {exc}"
+
+    elapsed = time.monotonic() - start
+    choice = response["choices"][0]
+    assistant_content = (choice.get("message") or {}).get("content") or ""
+    usage = response.get("usage") or {}
+    prompt_toks = int(usage.get("prompt_tokens") or 0)
+    completion_toks = int(usage.get("completion_tokens") or 0)
+    tok_per_s = (completion_toks / elapsed) if elapsed > 0 and completion_toks > 0 else 0.0
+
+    if session_id:
+        _sessions[session_id].append(user_message)
+        _sessions[session_id].append({"role": "assistant", "content": assistant_content})
+
+    meta_parts = [
+        f"model={resolved_model}",
+        f"prompt_tokens={prompt_toks}",
+        f"completion_tokens={completion_toks}",
+        f"elapsed={elapsed:.2f}s",
+    ]
+    if tok_per_s > 0:
+        meta_parts.append(f"speed={tok_per_s:.1f} tok/s")
+    if session_id:
+        meta_parts.append(f"session_id={session_id}")
+
+    return f"{assistant_content}\n\n---\n_local-llm metrics: {' | '.join(meta_parts)}_"
+
+
+@mcp.tool()
+async def local_llm_clear_session(session_id: str | None = None) -> str:
+    """Clear one in-memory `local_llm_chat` session, or clear all sessions if omitted."""
+    if session_id:
+        removed = _sessions.pop(session_id, None)
+        if removed is None:
+            return f"Session '{session_id}' did not exist."
+        return f"Cleared session '{session_id}' ({len(removed)} messages)."
+    count = len(_sessions)
+    _sessions.clear()
+    return f"Cleared all {count} local LLM session(s)."
+
+
+def main() -> None:
+    """Entry point for stdio MCP server."""
+    mcp.run(transport="stdio")
+
+
+if __name__ == "__main__":
+    main()

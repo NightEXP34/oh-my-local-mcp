@@ -1,0 +1,41 @@
+# ---- Python artifacts ----
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+dist/
+build/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# ---- Virtual environments ----
+.venv/
+venv/
+env/
+
+# ---- Secrets & local config ----
+.env
+.env.*
+*.pem
+*.key
+*secret*
+credentials*.json
+
+# ---- Personal / private documents & scratch notes ----
+private/
+personal/
+notes/
+*.local.md
+*.local.json
+*.local.txt
+scratch/
+
+# ---- Editor & OS files ----
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp
