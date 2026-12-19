@@ -2,7 +2,7 @@
 
 An agentic local-LLM coding harness with a built-in sandboxed IDE, exposed over MCP.
 
-`oh-my-local-mcp` lets an AI harness such as Antigravity CLI (`agy`) act as the orchestrator and delegate engineering work to a local LLM running on your own machine (for example Basalt-Ada `qwen4-35b-a3b-iq4_xs`, `llama.cpp`, `vLLM`, or `Ollama`).
+`oh-my-local-mcp` lets an AI harness such as Antigravity CLI (`agy`) act as the orchestrator and delegate engineering work to a local LLM running on your own machine (for example `llama.cpp`, `vLLM`, `Ollama`, `LM Studio`, or any OpenAI-compatible local LLM engine).
 
 The server ships with its own built-in sandboxed IDE. When the orchestrator hands a coding task to `local_agent_run`, the local LLM copies the workspace into an isolated sandbox, reads files, writes and edits code, runs tests and linters in the sandbox terminal, fixes its own errors until it passes the Verification Gate, and then returns a unified diff plus a verification report to the orchestrator.
 
@@ -18,7 +18,7 @@ oh-my-local-mcp (MCP Server)
    ├── local_llm_chat   --> Direct disk file_paths + Vision image_paths + session_id KV-cache
    ├── local_llm_status --> /health + /v1/models inspection
    └── local_llm_clear_session
-        │  HTTP (OpenAI-compatible + Basalt extensions)
+        │  HTTP (OpenAI-compatible API)
         ▼
 Local LLM Server (default: http://127.0.0.1:8080)
 ```
@@ -43,15 +43,15 @@ Returns a unified diff plus a summary of token metrics and the execution trace.
 
 ### Orchestrator Token Savings (`local_llm_chat`)
 
-`file_paths`: the MCP server reads files straight from disk into the local LLM's context window (e.g. 160k tokens on Basalt) without consuming the orchestrator's context or quota.
+`file_paths`: the MCP server reads files straight from disk into the local LLM's context window (e.g. 128k / 131072 or 256k / 262144 tokens on a standard local LLM engine) without consuming the orchestrator's context or quota.
 
-`image_paths`: local images are encoded to base64 for vision backends (e.g. Basalt's `--vision` mode).
+`image_paths`: local images are encoded to base64 for vision-capable local LLM engines.
 
 `session_id`: keeps conversation history in memory for KV-cache prefix reuse across turns.
 
-### OpenAI-Compatible and Basalt Native Support
+### OpenAI-Compatible Local LLM Engine Support
 
-Auto-detects the active model from `/v1/models`, reads `/health`, supports `reasoning_effort` (`none|low|medium|high|xhigh|max`), and falls back automatically when a non-Basalt server rejects the `reasoning_effort` parameter.
+Auto-detects the active model from `/v1/models`, reads `/health`, supports `reasoning_effort` (`none|low|medium|high|xhigh|max`), and falls back automatically when a server rejects the `reasoning_effort` parameter.
 
 ---
 
@@ -70,7 +70,7 @@ Auto-detects the active model from `/v1/models`, reads `/health`, supports `reas
 
 | Variable | Default | Description |
 | :--- | :--- | :--- |
-| `LOCAL_LLM_BASE_URL` | `http://127.0.0.1:8080` | Base URL of the local server (Basalt / llama-server / vLLM / Ollama) |
+| `LOCAL_LLM_BASE_URL` | `http://127.0.0.1:8080` | Base URL of the local server (llama.cpp, vLLM, Ollama, LM Studio, or any OpenAI-compatible local LLM engine) |
 | `LOCAL_LLM_MODEL` | *(auto-detect)* | Model ID override (leave empty to pick up automatically from `/v1/models`) |
 | `LOCAL_LLM_API_KEY` | *(empty)* | Optional Bearer API key if your local server requires auth |
 | `LOCAL_LLM_TIMEOUT` | `300` | HTTP timeout per request (seconds) |
@@ -164,7 +164,7 @@ ln -s ~/Projects/oh-my-local-mcp/SKILL.md ~/.gemini/config/skills/oh-my-local-mc
 Append the rule snippet from the "Always-On Orchestrator Rule" section above to `~/.gemini/config/GEMINI.md` so the orchestrator role and offline confirmation behavior apply in every session.
 
 #### 5. Start a fresh `agy` session and test
-Make sure your Basalt / local LLM server is running at `http://127.0.0.1:8080`, then open a new `agy` session (or run `agy server restart` if you use a shared server) and try a prompt like:
+Make sure your local LLM server is running at `http://127.0.0.1:8080`, then open a new `agy` session (or run `agy server restart` if you use a shared server) and try a prompt like:
 
 > "Check the local LLM status with `local_llm_status`, then delegate writing a small function plus unit tests via `local_agent_run` with a `verify_command`."
 
@@ -172,7 +172,7 @@ Make sure your Basalt / local LLM server is running at `http://127.0.0.1:8080`, 
 
 Run this once after install, and again whenever you switch to a different local model.
 
-1. Start your local LLM server first (Basalt, llama.cpp, vLLM, Ollama, or similar).
+1. Start your local LLM server first (llama.cpp, vLLM, Ollama, LM Studio, or any OpenAI-compatible local LLM engine).
 2. Call `local_llm_status()` to fetch the active model metadata: model ID, context window, vision support, and supported `reasoning_effort` levels.
 3. Look up the model's baseline capability on public benchmarks, starting with [tinyleague.org](https://tinyleague.org/), a benchmark aggregator for small and local models covering Coding, Agentic, Math, Knowledge, Multimodal, Instruction, and Long Context. One technical detail matters here: tinyleague.org tracks official base weights, not quants such as GGUF, IQ4_XS, AWQ, or GPTQ. If you run a quantized local model, look up the upstream base model as a reference upper bound and record the local quantization in the profile.
 4. If the model is not listed on the benchmark site, pick one of two fallbacks:

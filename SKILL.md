@@ -40,8 +40,8 @@ Best practices for `local_agent_run`:
 - Set `include_full_files=true` when generating brand-new files from scratch (`workspace_path=None`).
 
 ### 2. Use `local_llm_chat` (Fast Direct Worker) for:
-- Large-file and log analysis: pass `file_paths=[...]` instead of reading huge files into your own context first. The MCP server reads them directly from disk into the local model's context window (e.g. 160k tokens).
-- Vision and screenshot analysis: pass `image_paths=[...]` when the local backend supports vision (e.g. Basalt `--vision`).
+- Large-file and log analysis: pass `file_paths=[...]` instead of reading huge files into your own context first. The MCP server reads them directly from disk into the local model's context window (e.g. 128k / 131072 or 256k / 262144 tokens).
+- Vision and screenshot analysis: pass `image_paths=[...]` when the local backend is a vision-capable local LLM engine.
 - Second opinions, code reviews, summarization, or documentation drafting.
 - Iterative Q&A on the same codebase files: reuse a `session_id` to maximize KV-cache prefix reuse, and call `local_llm_clear_session` when finished.
 
