@@ -8,9 +8,29 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
-from oh_my_local_mcp.client import LocalLLMClient
+import pytest
+
+from oh_my_local_mcp.client import LocalLLMClient, LocalLLMError
 from oh_my_local_mcp.config import Settings
 from oh_my_local_mcp.loop_guard import TextLoopGuard, apply_trim
+
+
+def _make_settings(base_url: str, timeout_seconds: float = 15.0) -> Settings:
+    return Settings(
+        base_url=base_url,
+        model="mock-local",
+        api_key=None,
+        timeout_seconds=timeout_seconds,
+        default_reasoning_effort="low",
+        default_max_turns=4,
+        default_command_timeout=10,
+        max_file_bytes=512_000,
+        max_tool_output_chars=12_000,
+        max_output_chars=32_000,
+        max_reasoning_chars=24_000,
+        benchmark_base_url="http://127.0.0.1:9",
+        cache_dir="/tmp/oh-my-local-mcp-test-cache",
+    )
 
 
 def test_short_text_loop_detected_and_trimmed() -> None:
@@ -170,3 +190,113 @@ async def test_sse_streaming_aborts_early_on_repetition_loop() -> None:
     finally:
         srv.shutdown()
         srv.server_close()
+
+
+async def test_unsupported_fields_memoized_and_client_reused() -> None:
+    calls: list[dict[str, Any]] = []
+
+    class RejectHandler(BaseHTTPRequestHandler):
+        def log_message(self, format: str, *args: Any) -> None:
+            return
+
+        def do_POST(self) -> None:
+            length = int(self.headers.get("Content-Length", "0"))
+            body = json.loads(self.rfile.read(length).decode("utf-8"))
+            calls.append(body)
+            if "reasoning_effort" in body or "stream_options" in body:
+                msg = b'{"error": "unknown field: extra keys not allowed"}'
+                self.send_response(400)
+                self.send_header("Content-Length", str(len(msg)))
+                self.end_headers()
+                self.wfile.write(msg)
+                return
+            msg = json.dumps(
+                {"model": "mock-local", "choices": [{"index": 0, "message": {"role": "assistant", "content": "ok"}}]}
+            ).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(msg)))
+            self.end_headers()
+            self.wfile.write(msg)
+
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), RejectHandler)
+    host, port = srv.server_address
+    t = threading.Thread(target=srv.serve_forever, daemon=True)
+    t.start()
+    try:
+        client = LocalLLMClient(_make_settings(f"http://{host}:{port}"))
+        try:
+            resp1 = await client.chat_completion(
+                messages=[{"role": "user", "content": "hi"}],
+                reasoning_effort="low",
+                stream=True,
+            )
+            assert resp1["choices"][0]["message"]["content"] == "ok"
+            assert "reasoning_effort" in calls[0] and "stream_options" in calls[0]
+            assert len(calls) == 3  # two 400 fallbacks then success
+
+            resp2 = await client.chat_completion(
+                messages=[{"role": "user", "content": "hi"}],
+                reasoning_effort="low",
+                stream=True,
+            )
+            assert resp2["choices"][0]["message"]["content"] == "ok"
+            assert len(calls) == 4  # second call succeeded on first attempt
+            assert "reasoning_effort" not in calls[3] and "stream_options" not in calls[3]
+
+            c1 = client._get_http_client()
+            c2 = client._get_http_client()
+            assert c1 is c2
+        finally:
+            await client.aclose()
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+async def test_request_timeout_raises_quickly() -> None:
+    class SlowHandler(BaseHTTPRequestHandler):
+        def log_message(self, format: str, *args: Any) -> None:
+            return
+
+        def do_POST(self) -> None:
+            length = int(self.headers.get("Content-Length", "0"))
+            _ = self.rfile.read(length)
+            time.sleep(1.0)
+            self.send_response(200)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), SlowHandler)
+    host, port = srv.server_address
+    t = threading.Thread(target=srv.serve_forever, daemon=True)
+    t.start()
+    try:
+        client = LocalLLMClient(_make_settings(f"http://{host}:{port}", timeout_seconds=30.0))
+        try:
+            start = time.monotonic()
+            with pytest.raises(LocalLLMError) as exc_info:
+                await client.chat_completion(
+                    messages=[{"role": "user", "content": "hi"}],
+                    stream=False,
+                    request_timeout=0.2,
+                )
+            elapsed = time.monotonic() - start
+            assert elapsed < 0.9
+            assert "0.2" in str(exc_info.value)
+        finally:
+            await client.aclose()
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+def test_think_tags_split_across_two_char_chunks() -> None:
+    guard = TextLoopGuard()
+    text = "Intro. <think>inner thought</think> Final answer."
+    for i in range(0, len(text), 2):
+        assert guard.feed_content(text[i : i + 2]) is None
+    assert guard._in_inline_think is False
+    assert guard._think_content_start == text.index("<think>") + 7
+    assert guard._post_think_start == text.index("</think>") + 8
+    assert guard.check_final() is None

@@ -10,10 +10,14 @@ import os
 import re
 import shutil
 import signal
+import subprocess
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+
+
+_RG_BIN = shutil.which("rg")
 
 
 DEFAULT_IGNORE_DIRS = frozenset(
@@ -53,8 +57,17 @@ class CommandResult:
         parts = [f"exit_code: {self.exit_code}"]
         if self.timed_out:
             parts.append("status: TIMED OUT")
-        if self.stdout.strip():
-            parts.append(f"stdout:\n{self.stdout}")
+        stdout = self.stdout
+        if self.exit_code != 0 and len(stdout) > max_chars:
+            idx = -1
+            for marker in ("=== FAILURES ===", "=== ERRORS ===", "FAIL:"):
+                pos = stdout.find(marker)
+                if pos > 0 and (idx == -1 or pos < idx):
+                    idx = pos
+            if idx > 0:
+                stdout = stdout[:600] + "\n...\n" + stdout[idx:]
+        if stdout.strip():
+            parts.append(f"stdout:\n{stdout}")
         if self.stderr.strip():
             parts.append(f"stderr:\n{self.stderr}")
         if not self.stdout.strip() and not self.stderr.strip():
@@ -110,7 +123,8 @@ class SandboxIDE:
         self.workspace = self._temp_root / "workspace"
         self.workspace.mkdir(parents=True, exist_ok=True)
         self._extra_path_bins: list[str] = []
-        self._baseline: dict[str, bytes] = {}
+        self._baseline_meta: dict[str, tuple[int, int, str]] = {}
+        self._baseline_backup = self._temp_root / ".baseline_orig"
 
         self._stage_source()
         self._snapshot_baseline()
@@ -149,7 +163,45 @@ class SandboxIDE:
                 # P0.6a: auto-include ancestor __init__.py files so staged packages stay importable.
                 self._include_ancestor_init(rel)
         else:
-            self._copy_tree(self.source_path, self.workspace)
+            staged = False
+            if (self.source_path / ".git").exists() and shutil.which("git"):
+                try:
+                    proc = subprocess.run(
+                        [
+                            "git",
+                            "-C",
+                            str(self.source_path),
+                            "ls-files",
+                            "--cached",
+                            "--others",
+                            "--exclude-standard",
+                            "-z",
+                        ],
+                        capture_output=True,
+                        timeout=10,
+                        check=False,
+                    )
+                except (OSError, subprocess.SubprocessError):
+                    proc = None
+                if proc is not None and proc.returncode == 0:
+                    for rel in proc.stdout.decode("utf-8", errors="replace").split("\0"):
+                        if not rel:
+                            continue
+                        parts = rel.split("/")
+                        if any(part in DEFAULT_IGNORE_DIRS for part in parts):
+                            continue
+                        src = self.source_path / rel
+                        if src.is_symlink() or not src.is_file():
+                            continue
+                        dst = self.workspace / rel
+                        dst.parent.mkdir(parents=True, exist_ok=True)
+                        try:
+                            shutil.copy2(src, dst)
+                        except OSError:
+                            continue
+                    staged = True
+            if not staged:
+                self._copy_tree(self.source_path, self.workspace)
 
     def _include_ancestor_init(self, rel: str) -> None:
         """Copy ancestor __init__.py files from source into the workspace (P0.6a)."""
@@ -196,13 +248,40 @@ class SandboxIDE:
         return result
 
     def _snapshot_baseline(self) -> None:
-        self._baseline.clear()
+        self._baseline_meta.clear()
         for p in self._iter_workspace_files():
             rel = p.relative_to(self.workspace).as_posix()
             try:
-                self._baseline[rel] = p.read_bytes()
+                st = p.stat()
+                with p.open("rb") as f:
+                    sha = hashlib.file_digest(f, "sha256").hexdigest()
             except OSError:
                 continue
+            self._baseline_meta[rel] = (st.st_size, st.st_mtime_ns, sha)
+
+    def _backup_original(self, target: Path) -> None:
+        rel = target.relative_to(self.workspace).as_posix()
+        if rel not in self._baseline_meta:
+            return
+        backup = self._baseline_backup / rel
+        if backup.exists() or not target.is_file():
+            return
+        backup.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(target, backup)
+
+    def _read_baseline_bytes(self, rel: str) -> bytes:
+        backup = self._baseline_backup / rel
+        if backup.is_file():
+            return backup.read_bytes()
+        if self.source_path is None:
+            return b""
+        if self.source_path.is_file() and rel == self.source_path.name:
+            return self.source_path.read_bytes()
+        if self.source_path.is_dir():
+            src = self.source_path / rel
+            if src.is_file():
+                return src.read_bytes()
+        return b""
 
     def _resolve(self, rel_path: str) -> Path:
         raw = rel_path.strip()
@@ -272,6 +351,7 @@ class SandboxIDE:
 
     def write_file(self, path: str, content: str) -> str:
         target = self._resolve(path)
+        self._backup_original(target)
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(content, encoding="utf-8")
         line_count = len(content.splitlines())
@@ -289,6 +369,7 @@ class SandboxIDE:
         target = self._resolve(path)
         if not target.is_file():
             return f"Error: File not found: {path}"
+        self._backup_original(target)
         content = target.read_text(encoding="utf-8", errors="replace")
         rel = target.relative_to(self.workspace).as_posix()
 
@@ -352,6 +433,7 @@ class SandboxIDE:
         if target.is_dir():
             return f"Error: '{path}' is a directory; delete_file only removes files."
         rel = target.relative_to(self.workspace).as_posix()
+        self._backup_original(target)
         target.unlink()
         return f"Deleted {rel}."
 
@@ -369,6 +451,11 @@ class SandboxIDE:
             regex = re.compile(pattern)
         except re.error as exc:
             return f"Error: Invalid regex '{pattern}': {exc}"
+
+        if _RG_BIN is not None:
+            rg_out = self._grep_with_rg(pattern, target, file_glob, max_results)
+            if rg_out is not None:
+                return rg_out
 
         files_to_search = [target] if target.is_file() else [
             p for p in self._iter_workspace_files() if target in p.parents or p == target
@@ -392,6 +479,56 @@ class SandboxIDE:
                     if len(matches) >= max_results:
                         matches.append(f"... [truncated at {max_results} matches]")
                         return "\n".join(matches)
+        return "\n".join(matches) if matches else f"No matches for '{pattern}'."
+
+    def _grep_with_rg(
+        self,
+        pattern: str,
+        target: Path,
+        file_glob: str | None,
+        max_results: int,
+    ) -> str | None:
+        """Run ripgrep; return formatted output, or None to fall back to pure Python."""
+        cmd = [
+            _RG_BIN,
+            "--line-number",
+            "--no-heading",
+            "--color=never",
+            "--with-filename",
+            "--no-ignore",
+            "--hidden",
+            "--max-filesize",
+            str(self.max_file_bytes),
+        ]
+        for d in sorted(DEFAULT_IGNORE_DIRS):
+            cmd.extend(["-g", f"!{d}/**"])
+        if file_glob:
+            cmd.extend(["-g", file_glob])
+        cmd += ["--sort", "path", "--", pattern, str(target)]
+        try:
+            proc = subprocess.run(cmd, capture_output=True, cwd=str(self.workspace), timeout=30)
+        except (OSError, subprocess.SubprocessError):
+            return None
+        if proc.returncode == 2:
+            return None
+        lines = proc.stdout.decode("utf-8", errors="replace").splitlines()
+        matches: list[str] = []
+        truncated = False
+        for line in lines:
+            rel, _, rest = line.partition(":")
+            lineno, _, text = rest.partition(":")
+            if not lineno.isdigit():
+                continue
+            try:
+                rel = Path(rel).resolve().relative_to(self.workspace).as_posix()
+            except ValueError:
+                pass
+            matches.append(f"{rel}:{lineno}: {text.rstrip()}")
+            if len(matches) >= max_results:
+                truncated = True
+                break
+        if truncated:
+            matches.append(f"... [truncated at {max_results} matches]")
         return "\n".join(matches) if matches else f"No matches for '{pattern}'."
 
     async def run_command(self, command: str, timeout_seconds: int | None = None) -> CommandResult:
@@ -444,20 +581,36 @@ class SandboxIDE:
     # ------------------------------------------------------------------
 
     def compute_diff(self, include_full_files: bool = False) -> SandboxDiff:
-        current: dict[str, bytes] = {}
+        current_keys: set[str] = set()
+        modified: list[str] = []
         for p in self._iter_workspace_files():
             rel = p.relative_to(self.workspace).as_posix()
+            current_keys.add(rel)
+            base = self._baseline_meta.get(rel)
+            if base is None:
+                continue
+            base_size, base_mtime_ns, base_sha = base
             try:
-                current[rel] = p.read_bytes()
+                st = p.stat()
             except OSError:
                 continue
+            if (st.st_size, st.st_mtime_ns) == (base_size, base_mtime_ns):
+                if (self._baseline_backup / rel).exists():
+                    pass
+                else:
+                    continue
+            try:
+                with p.open("rb") as f:
+                    sha = hashlib.file_digest(f, "sha256").hexdigest()
+            except OSError:
+                continue
+            if sha != base_sha:
+                modified.append(rel)
+        modified.sort()
 
-        baseline_keys = set(self._baseline.keys())
-        current_keys = set(current.keys())
-
+        baseline_keys = set(self._baseline_meta.keys())
         created = sorted(current_keys - baseline_keys)
         deleted = sorted(baseline_keys - current_keys)
-        modified = sorted(k for k in (baseline_keys & current_keys) if self._baseline[k] != current[k])
 
         diff_chunks: list[str] = []
         file_contents: dict[str, str] = {}
@@ -466,8 +619,9 @@ class SandboxIDE:
         total_deletions = 0
 
         for rel in created + modified + deleted:
-            old_bytes = self._baseline.get(rel, b"")
-            new_bytes = current.get(rel, b"")
+            old_bytes = self._read_baseline_bytes(rel)
+            new_path = self.workspace / rel
+            new_bytes = new_path.read_bytes() if new_path.is_file() else b""
             if b"\x00" in old_bytes[:4096] or b"\x00" in new_bytes[:4096]:
                 diff_chunks.append(f"Binary file {rel} changed ({len(old_bytes)} -> {len(new_bytes)} bytes)")
                 continue
@@ -514,9 +668,13 @@ class SandboxIDE:
             stat_summary="\n".join(stat_lines),
         )
 
-    def baseline_hashes(self) -> dict[str, str]:
+    def baseline_hashes(self, paths: list[str] | set[str] | None = None) -> dict[str, str]:
         """SHA-256 hashes of the baseline snapshot, keyed by workspace-relative path."""
-        return {rel: hashlib.sha256(raw).hexdigest() for rel, raw in self._baseline.items()}
+        return {
+            rel: sha
+            for rel, (_, _, sha) in self._baseline_meta.items()
+            if paths is None or rel in paths
+        }
 
     def detach_temp_root(self) -> Path:
         """Prevent cleanup() from deleting the temp root and return it (for staged runs)."""

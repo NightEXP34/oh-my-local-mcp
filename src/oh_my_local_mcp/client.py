@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import json
 import mimetypes
@@ -24,6 +25,23 @@ class LocalLLMClient:
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
         self._cached_model: str | None = settings.model
+        self._http_client: httpx.AsyncClient | None = None
+        self._http_loop: asyncio.AbstractEventLoop | None = None
+        self._unsupported_fields: set[str] = set()
+
+    def _get_http_client(self) -> httpx.AsyncClient:
+        loop = asyncio.get_running_loop()
+        if self._http_client is not None and not self._http_client.is_closed and self._http_loop is loop:
+            return self._http_client
+        self._http_client = httpx.AsyncClient()
+        self._http_loop = loop
+        return self._http_client
+
+    async def aclose(self) -> None:
+        if self._http_client is not None and not self._http_client.is_closed:
+            await self._http_client.aclose()
+        self._http_client = None
+        self._http_loop = None
 
     def _headers(self) -> dict[str, str]:
         headers = {"Content-Type": "application/json"}
@@ -46,24 +64,24 @@ class LocalLLMClient:
     async def health(self) -> dict[str, Any]:
         """Query /health if available."""
         url = self._root_endpoint("/health")
-        async with httpx.AsyncClient(timeout=10.0) as client:
-            try:
-                resp = await client.get(url, headers=self._headers())
-                resp.raise_for_status()
-                return resp.json()
-            except Exception as exc:
-                return {"status": "unreachable", "error": str(exc), "url": url}
+        client = self._get_http_client()
+        try:
+            resp = await client.get(url, headers=self._headers(), timeout=10.0)
+            resp.raise_for_status()
+            return resp.json()
+        except Exception as exc:
+            return {"status": "unreachable", "error": str(exc), "url": url}
 
     async def list_models(self) -> list[dict[str, Any]]:
         """Query /v1/models and return the list of model metadata objects."""
         url = self._endpoint("/v1/models")
-        async with httpx.AsyncClient(timeout=15.0) as client:
-            try:
-                resp = await client.get(url, headers=self._headers())
-                resp.raise_for_status()
-                data = resp.json()
-            except Exception as exc:
-                raise LocalLLMError(f"Failed to query {url}: {exc}") from exc
+        client = self._get_http_client()
+        try:
+            resp = await client.get(url, headers=self._headers(), timeout=15.0)
+            resp.raise_for_status()
+            data = resp.json()
+        except Exception as exc:
+            raise LocalLLMError(f"Failed to query {url}: {exc}") from exc
 
         models = data.get("data") or data.get("models") or []
         if not isinstance(models, list):
@@ -100,6 +118,7 @@ class LocalLLMClient:
         max_tokens: int = 4096,
         json_mode: bool = False,
         stream: bool = True,
+        request_timeout: float | None = None,
     ) -> dict[str, Any]:
         """
         Send a /v1/chat/completions request using SSE streaming for real-time text-loop abort
@@ -118,27 +137,30 @@ class LocalLLMClient:
             payload["tools"] = tools
             if tool_choice is not None:
                 payload["tool_choice"] = tool_choice
-        if reasoning_effort:
+        if reasoning_effort and "reasoning_effort" not in self._unsupported_fields:
             payload["reasoning_effort"] = reasoning_effort
         if json_mode:
             payload["response_format"] = {"type": "json_object"}
         if stream:
             payload["stream"] = True
-            payload["stream_options"] = {"include_usage": True}
+            if "stream_options" not in self._unsupported_fields:
+                payload["stream_options"] = {"include_usage": True}
 
-        timeout = httpx.Timeout(self.settings.timeout_seconds, connect=15.0)
-        async with httpx.AsyncClient(timeout=timeout) as client:
-            return await self._send_with_fallbacks(client, url, payload)
+        eff_timeout = request_timeout if (request_timeout is not None and request_timeout > 0) else self.settings.timeout_seconds
+        timeout = httpx.Timeout(eff_timeout, connect=min(15.0, eff_timeout))
+        client = self._get_http_client()
+        return await self._send_with_fallbacks(client, url, payload, timeout)
 
     async def _send_with_fallbacks(
         self,
         client: httpx.AsyncClient,
         url: str,
         payload: dict[str, Any],
+        timeout: httpx.Timeout,
     ) -> dict[str, Any]:
         current = dict(payload)
         for _ in range(3):
-            status, body_text, data = await self._execute_once(client, url, current)
+            status, body_text, data = await self._execute_once(client, url, current, timeout)
             if data is not None:
                 return data
             if status in (400, 422):
@@ -147,9 +169,11 @@ class LocalLLMClient:
                     "reasoning_effort" in lower or "unknown" in lower or "extra" in lower
                 ):
                     current.pop("reasoning_effort", None)
+                    self._unsupported_fields.add("reasoning_effort")
                     continue
                 if "stream_options" in current and ("stream_options" in lower or "extra" in lower):
                     current.pop("stream_options", None)
+                    self._unsupported_fields.add("stream_options")
                     continue
             raise LocalLLMError(f"Local LLM HTTP {status} from {url}: {body_text[:1500]}")
         raise LocalLLMError(f"Local LLM request to {url} failed after compatibility retries.")
@@ -159,13 +183,15 @@ class LocalLLMClient:
         client: httpx.AsyncClient,
         url: str,
         payload: dict[str, Any],
+        timeout: httpx.Timeout,
     ) -> tuple[int, str, dict[str, Any] | None]:
+        eff_timeout = timeout.read
         guard = TextLoopGuard(
             max_output_chars=self.settings.max_output_chars,
             max_reasoning_chars=self.settings.max_reasoning_chars,
         )
         try:
-            async with client.stream("POST", url, headers=self._headers(), json=payload) as resp:
+            async with client.stream("POST", url, headers=self._headers(), json=payload, timeout=timeout) as resp:
                 if resp.status_code >= 400:
                     err_bytes = await resp.aread()
                     return resp.status_code, err_bytes.decode("utf-8", errors="replace"), None
@@ -194,7 +220,7 @@ class LocalLLMClient:
             ) from exc
         except httpx.TimeoutException as exc:
             raise LocalLLMError(
-                f"Request to local LLM at {url} timed out after {self.settings.timeout_seconds}s."
+                f"Request to local LLM at {url} timed out after {eff_timeout}s."
             ) from exc
         except Exception as exc:
             raise LocalLLMError(f"HTTP error talking to {url}: {exc}") from exc

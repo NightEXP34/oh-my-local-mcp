@@ -2,16 +2,18 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 import tempfile
 import time
 import uuid
+from collections import deque
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
 
-from .client import LocalLLMClient
+from .client import LocalLLMClient, LocalLLMError
 from .sandbox import CommandResult, SandboxIDE
 from .skills import load_skills_prompt
 from .staging import StagedRunManager
@@ -187,7 +189,10 @@ Be thorough, concise, and never fabricate test results."""
 
 
 _XML_TOOL_CALL_RE = re.compile(r"<tool_call>\s*(\{.*?\})\s*</tool_call>", re.DOTALL)
+_INLINE_THINK_RE = re.compile(r"<think>.*?(?:</think>|$)", re.DOTALL)
 _MUTATING_TOOLS = frozenset({"write_file", "edit_file", "delete_file"})
+_READONLY_TOOLS = frozenset({"list_files", "read_file", "grep_search"})
+_RECENT_DIFF_FILES: deque[str] = deque()
 
 
 @dataclass
@@ -301,10 +306,13 @@ class HarnessResult:
             self.diff_mode == "auto" and self.applied_directly and self.status == "verified_success"
         )
 
-        # Render Verification Gate only once: tail 800 chars in compact_stat_mode, full 4000 otherwise.
+        # Render Verification Gate only once: concise pass output, tail 800 chars in compact_stat_mode, full 4000 otherwise.
         if self.verify_result is not None:
             gate = "PASSED" if self.verify_result.exit_code == 0 else "FAILED"
-            if compact_stat_mode:
+            if self.verify_result.exit_code == 0:
+                lines.append(f"\n### Verification Gate (`{self.verify_result.command}` -> {gate})")
+                lines.append(f"```text\n{self.verify_result.format(500)}\n```")
+            elif compact_stat_mode:
                 lines.append(f"\n### Verification Gate (`{self.verify_result.command}` -> {gate})")
                 lines.append(f"```text\n{self.verify_result.format(800)}\n```")
             else:
@@ -362,7 +370,13 @@ class HarnessResult:
             for rel, content in self.file_contents.items():
                 lines.append(f"#### `{rel}`\n```\n{content}\n```")
 
-        if self.trace:
+        omit_trace = (
+            self.diff_mode == "auto"
+            and self.status == "verified_success"
+            and self.repeated_calls_caught == 0
+            and self.text_loops_caught == 0
+        )
+        if self.trace and not omit_trace:
             lines.append("\n### Execution Trace")
             for entry in self.trace:
                 lines.append(f"- {entry}")
@@ -495,7 +509,15 @@ class AgenticHarness:
 
         try:
             resolved_model = await self.client.resolve_model(model)
-            initial_listing = sandbox.list_files(".", max_depth=3)
+            if workspace_path is None:
+                initial_listing = (
+                    "(empty greenfield workspace: no existing files; "
+                    "skip list_files/grep_search and write target files directly)"
+                )
+            else:
+                initial_listing = sandbox.list_files(".", max_depth=3)
+                if "... [truncated at 300 entries]" in initial_listing:
+                    initial_listing = sandbox.list_files(".", max_depth=2)
 
             skills_block, skills_loaded, skills_missing = load_skills_prompt(
                 skills,
@@ -529,15 +551,32 @@ class AgenticHarness:
                     )
                     break
                 turns_used = turn
-                response = await self.client.chat_completion(
-                    messages=messages,
-                    model=resolved_model,
-                    tools=IDE_TOOLS_SCHEMA,
-                    tool_choice="auto",
-                    reasoning_effort=effort,
-                    temperature=temperature,
-                    max_tokens=max_tokens,
-                )
+                if wall_limit > 0:
+                    remaining_wall = wall_limit - (time.monotonic() - start_time)
+                    reserve = 5.0 if wall_limit >= 15 else -1.0
+                    turn_timeout = min(settings.timeout_seconds, max(2.0, remaining_wall - reserve))
+                else:
+                    turn_timeout = None
+                try:
+                    response = await self.client.chat_completion(
+                        messages=messages,
+                        model=resolved_model,
+                        tools=IDE_TOOLS_SCHEMA,
+                        tool_choice="auto",
+                        reasoning_effort=effort,
+                        temperature=temperature,
+                        max_tokens=max_tokens,
+                        request_timeout=turn_timeout,
+                    )
+                except LocalLLMError as exc:
+                    if wall_limit > 0 and "timed out" in str(exc).lower():
+                        status = "time_budget_reached"
+                        trace.append(
+                            f"turn {turn}: mid-turn LLM timeout within wall budget "
+                            f"({time.monotonic() - start_time:.1f}s >= {wall_limit}s); stopping cleanly."
+                        )
+                        break
+                    raise
 
                 usage = response.get("usage") or {}
                 prompt_tokens += int(usage.get("prompt_tokens") or 0)
@@ -550,12 +589,17 @@ class AgenticHarness:
                 if guard_info:
                     text_loops_caught += 1
                     trace.append(f"turn {turn}: text_loop_guard({guard_info['kind']}: {guard_info['detail']})")
-                tool_calls = _extract_tool_calls(assistant_msg, turn)
+
+                raw_content = assistant_msg.get("content") or ""
+                if "<think>" in raw_content:
+                    raw_content = _INLINE_THINK_RE.sub("", raw_content).strip()
+
+                tool_calls = _extract_tool_calls({**assistant_msg, "content": raw_content}, turn)
 
                 # Append assistant message preserving native tool_calls if present.
                 stored_msg: dict[str, Any] = {
                     "role": "assistant",
-                    "content": assistant_msg.get("content") or "",
+                    "content": raw_content,
                 }
                 if assistant_msg.get("tool_calls"):
                     stored_msg["tool_calls"] = assistant_msg["tool_calls"]
@@ -575,7 +619,7 @@ class AgenticHarness:
                         )
                         continue
                     # Model responded with plain text instead of calling finish_task.
-                    text = (assistant_msg.get("content") or "").strip()
+                    text = raw_content.strip()
                     if verify_command:
                         last_verify_result = await sandbox.run_command(verify_command)
                         trace.append(
@@ -602,6 +646,58 @@ class AgenticHarness:
                     break
 
                 finished = False
+                if (
+                    len(tool_calls) > 1
+                    and all(tc.name in _READONLY_TOOLS for tc in tool_calls)
+                ):
+                    # Parallelize pure read-only batches: pre-scan to identify duplicates
+                    # and non-duplicates, run non-duplicates concurrently, then iterate
+                    # in original order to preserve trace/messages ordering.
+                    dup_indices: set[int] = set()
+                    to_run: list[tuple[int, ParsedToolCall]] = []
+                    for idx, tc in enumerate(tool_calls):
+                        tool_calls_count += 1
+                        call_sig = f"{tc.name}:{json.dumps(tc.arguments, sort_keys=True, ensure_ascii=False)}"
+                        if call_sig in seen_since_mutation:
+                            dup_indices.add(idx)
+                            repeated_calls_caught += 1
+                        else:
+                            seen_since_mutation.add(call_sig)
+                            to_run.append((idx, tc))
+                    outputs = await asyncio.gather(
+                        *(asyncio.to_thread(self._dispatch_tool_sync, sandbox, tc) for _, tc in to_run)
+                    )
+                    out_by_idx: dict[int, str] = {idx: out for (idx, _), out in zip(to_run, outputs)}
+                    for idx, tc in enumerate(tool_calls):
+                        if idx in dup_indices:
+                            tool_output = (
+                                f"[Loop detector] You already ran `{tc.name}` with identical arguments "
+                                "and no files have changed since then. Use the earlier output and move "
+                                "to editing, running a different check, or calling `finish_task`."
+                            )
+                        else:
+                            tool_output = out_by_idx[idx]
+                            consecutive_read_calls += 1
+                            remaining = turns_limit - turn
+                            if 1 <= remaining <= 3:
+                                tool_output += f"\n[Turns left: {remaining}/{turns_limit}. Finish edits and call finish_task.]"
+                            if consecutive_read_calls >= 5 and remaining <= turns_limit // 2:
+                                tool_output += (
+                                    "\n[Budget nudge] You have spent half your turn budget reading. "
+                                    "Begin writing/editing target files now."
+                                )
+                                consecutive_read_calls = 0
+                        trace.append(f"turn {turn}: {tc.name}({_summarize_args(tc.arguments)})")
+                        messages.append(
+                            {
+                                "role": "tool",
+                                "tool_call_id": tc.id,
+                                "name": tc.name,
+                                "content": tool_output,
+                            }
+                        )
+                    continue
+
                 for tc in tool_calls:
                     tool_calls_count += 1
                     if tc.name == "finish_task":
@@ -717,7 +813,7 @@ class AgenticHarness:
                     created=diff.created,
                     modified=diff.modified,
                     deleted=diff.deleted,
-                    baseline_hashes=sandbox.baseline_hashes(),
+                    baseline_hashes=sandbox.baseline_hashes(set(diff.modified + diff.deleted)),
                 )
                 apply_res = self.staging_manager.apply(staged.run_id)
                 if apply_res.ok:
@@ -738,7 +834,7 @@ class AgenticHarness:
                     created=diff.created,
                     modified=diff.modified,
                     deleted=diff.deleted,
-                    baseline_hashes=sandbox.baseline_hashes(),
+                    baseline_hashes=sandbox.baseline_hashes(set(diff.modified + diff.deleted)),
                 )
                 run_id = staged.run_id
             # Else (readonly / no changes / no staging manager): finally: sandbox.cleanup() removes it.
@@ -751,6 +847,10 @@ class AgenticHarness:
                 or (diff_mode == "auto" and len(diff.unified_diff.splitlines()) > eff_max_diff_lines)
             ):
                 diff_path = str(Path(tempfile.gettempdir()) / f"oh-my-local-mcp-diff-{uuid.uuid4().hex[:8]}.diff")
+                while len(_RECENT_DIFF_FILES) >= 20:
+                    old = _RECENT_DIFF_FILES.popleft()
+                    Path(old).unlink(missing_ok=True)
+                _RECENT_DIFF_FILES.append(diff_path)
                 Path(diff_path).write_text(diff.unified_diff + "\n", encoding="utf-8")
 
             return HarnessResult(
@@ -788,6 +888,35 @@ class AgenticHarness:
             )
         finally:
             sandbox.cleanup()
+
+    def _dispatch_tool_sync(self, sandbox: SandboxIDE, tc: ParsedToolCall) -> str:
+        """Synchronous dispatch used for parallel read-only batches (no run_command here)."""
+        args = tc.arguments
+        if "_raw_invalid_json" in args:
+            return f"Error: Invalid JSON arguments for tool '{tc.name}': {args['_raw_invalid_json']}"
+        try:
+            if tc.name == "list_files":
+                return sandbox.list_files(
+                    path=str(args.get("path", ".")),
+                    max_depth=int(args.get("max_depth", 4)),
+                )
+            if tc.name == "read_file":
+                return sandbox.read_file(
+                    path=str(args["path"]),
+                    start_line=int(args.get("start_line", 1)),
+                    end_line=int(args.get("end_line", 250)),
+                )
+            if tc.name == "grep_search":
+                return sandbox.grep_search(
+                    pattern=str(args["pattern"]),
+                    path=str(args.get("path", ".")),
+                    file_glob=args.get("file_glob"),
+                )
+            return f"Error: Unknown tool '{tc.name}'."
+        except KeyError as exc:
+            return f"Error: Missing required argument {exc} for tool '{tc.name}'."
+        except Exception as exc:
+            return f"Error executing '{tc.name}': {exc}"
 
     async def _dispatch_tool(self, sandbox: SandboxIDE, tc: ParsedToolCall) -> str:
         args = tc.arguments

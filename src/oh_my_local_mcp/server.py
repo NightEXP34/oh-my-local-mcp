@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import time
+from collections import OrderedDict
 from typing import Any, Literal
 
 from mcp.server.mcpserver import MCPServer
@@ -45,7 +47,29 @@ _client = LocalLLMClient(_settings)
 _staging = StagedRunManager()
 _harness = AgenticHarness(_client, staging_manager=_staging)
 _benchmarks = TinyLeagueClient(_settings)
-_sessions: dict[str, list[dict[str, Any]]] = {}
+MAX_SESSIONS = 24
+MAX_SESSION_MESSAGES = 40
+_sessions: OrderedDict[str, list[dict[str, Any]]] = OrderedDict()
+
+
+def _touch_session(session_id: str) -> list[dict[str, Any]]:
+    """Return the session history, moving it to the most-recently-used position."""
+    history = _sessions.pop(session_id, None)
+    if history is None:
+        history = []
+    _sessions[session_id] = history
+    return history
+
+
+def _trim_session(history: list[dict[str, Any]]) -> None:
+    """Trim older non-system messages when a session exceeds MAX_SESSION_MESSAGES."""
+    if len(history) <= MAX_SESSION_MESSAGES:
+        return
+    has_system = bool(history) and history[0].get("role") == "system"
+    head = 1 if has_system else 0
+    body = history[head:]
+    keep = body[-(MAX_SESSION_MESSAGES - head):]
+    history[:] = history[:head] + keep
 
 
 def _refresh_runtime() -> tuple[Settings, LocalLLMClient, AgenticHarness, TinyLeagueClient]:
@@ -64,13 +88,20 @@ def _refresh_runtime() -> tuple[Settings, LocalLLMClient, AgenticHarness, TinyLe
 async def local_llm_status() -> str:
     """Check health, loaded model, context length, vision support, reasoning efforts, and active sessions."""
     settings, client, _, _ = _refresh_runtime()
-    health = await client.health()
+    health_res, models_res = await asyncio.gather(
+        client.health(), client.list_models(), return_exceptions=True
+    )
+    if isinstance(health_res, BaseException):
+        raise health_res
+    health = health_res
     models_error: str | None = None
     models: list[dict[str, Any]] = []
-    try:
-        models = await client.list_models()
-    except LocalLLMError as exc:
-        models_error = str(exc)
+    if isinstance(models_res, LocalLLMError):
+        models_error = str(models_res)
+    elif isinstance(models_res, BaseException):
+        raise models_res
+    else:
+        models = models_res
 
     payload: dict[str, Any] = {
         "base_url": settings.base_url,
@@ -294,12 +325,15 @@ async def local_llm_chat(
         user_message = {"role": "user", "content": prompt_text}
 
     if session_id:
-        history = _sessions.get(session_id)
-        if history is None:
+        if session_id in _sessions:
+            history = _touch_session(session_id)
+        else:
             history = []
             if effective_system:
                 history.append({"role": "system", "content": effective_system})
             _sessions[session_id] = history
+            while len(_sessions) > MAX_SESSIONS:
+                _sessions.popitem(last=False)
         messages = list(history) + [user_message]
     else:
         messages = []
@@ -329,8 +363,12 @@ async def local_llm_chat(
     tok_per_s = (completion_toks / elapsed) if elapsed > 0 and completion_toks > 0 else 0.0
 
     if session_id:
-        _sessions[session_id].append(user_message)
-        _sessions[session_id].append({"role": "assistant", "content": assistant_content})
+        hist = _touch_session(session_id)
+        hist.append(user_message)
+        hist.append({"role": "assistant", "content": assistant_content})
+        _trim_session(hist)
+        while len(_sessions) > MAX_SESSIONS:
+            _sessions.popitem(last=False)
 
     meta_parts = [
         f"model={resolved_model}",

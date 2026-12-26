@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from oh_my_local_mcp.sandbox import SandboxIDE
+from oh_my_local_mcp.sandbox import CommandResult, SandboxIDE
 
 
 def test_sandbox_isolation_and_ignore_dirs(tmp_path: Path) -> None:
@@ -174,6 +174,86 @@ async def test_run_command_pythonpath_prepends_workspace() -> None:
         assert first == str(sb.workspace)
     finally:
         sb.cleanup()
+
+
+def test_baseline_meta_no_bytes_and_cow_backup(tmp_path: Path) -> None:
+    src = tmp_path / "repo"
+    src.mkdir()
+    (src / "a.py").write_text("x = 1\n", encoding="utf-8")
+
+    sb = SandboxIDE(source_path=str(src))
+    try:
+        meta = sb._baseline_meta["a.py"]
+        assert isinstance(meta, tuple) and len(meta) == 3
+        assert isinstance(meta[0], int) and isinstance(meta[1], int) and isinstance(meta[2], str)
+        assert not isinstance(meta[2], bytes)
+
+        sb.edit_file("a.py", "x = 1", "x = 42")
+        # External mutation of the source file must not affect the diff baseline.
+        (src / "a.py").write_text("x = 999\n", encoding="utf-8")
+        diff = sb.compute_diff()
+        assert diff.modified == ["a.py"]
+        assert "-x = 1" in diff.unified_diff
+        assert "+x = 42" in diff.unified_diff
+        assert "999" not in diff.unified_diff
+    finally:
+        sb.cleanup()
+
+
+def test_git_aware_staging(tmp_path: Path) -> None:
+    import subprocess
+
+    src = tmp_path / "repo"
+    src.mkdir()
+    (src / "keep.py").write_text("keep = 1\n", encoding="utf-8")
+    (src / "ignored.log").write_text("noise\n", encoding="utf-8")
+    (src / ".gitignore").write_text("*.log\n", encoding="utf-8")
+    subprocess.run(["git", "init", "-q"], cwd=src, check=True)
+
+    sb = SandboxIDE(source_path=str(src))
+    try:
+        listing = sb.list_files()
+        assert "keep.py" in listing
+        assert "ignored.log" not in listing
+    finally:
+        sb.cleanup()
+
+    # Non-git folder with a dummy .git dir must fall back to full copy.
+    src2 = tmp_path / "repo2"
+    (src2 / ".git").mkdir(parents=True)
+    (src2 / "dummy.txt").write_text("d\n", encoding="utf-8")
+    sb2 = SandboxIDE(source_path=str(src2))
+    try:
+        assert "dummy.txt" in sb2.list_files()
+    finally:
+        sb2.cleanup()
+
+
+def test_grep_search_format(tmp_path: Path) -> None:
+    sb = SandboxIDE()
+    try:
+        sb.write_file("src/calc.py", "def add(a, b):\n    return a + b\n")
+        out = sb.grep_search(r"def \w+", file_glob="*.py")
+        assert out == "src/calc.py:1: def add(a, b):"
+
+        import oh_my_local_mcp.sandbox as mod
+        orig = mod._RG_BIN
+        mod._RG_BIN = None
+        try:
+            out2 = sb.grep_search(r"def \w+", file_glob="*.py")
+        finally:
+            mod._RG_BIN = orig
+        assert out2 == out
+    finally:
+        sb.cleanup()
+
+
+def test_command_result_format_preserves_failures() -> None:
+    stdout = ("PASSED test_ok_" + "x" * 60 + "\n") * 250 + "=== FAILURES ===\nTraceback: boom\n"
+    res = CommandResult(command="pytest", exit_code=1, stdout=stdout, stderr="")
+    out = res.format(max_chars=12_000)
+    assert "=== FAILURES ===" in out
+    assert "Traceback: boom" in out
 
 
 def test_compute_diff_stat_summary(tmp_path: Path) -> None:

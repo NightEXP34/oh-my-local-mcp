@@ -125,17 +125,23 @@ class TextLoopGuard:
         *,
         max_output_chars: int = 32_000,
         max_reasoning_chars: int = 24_000,
-        check_interval_chars: int = 48,
+        check_interval_chars: int = 64,
+        long_check_interval_chars: int = 448,
     ) -> None:
         self.max_output_chars = max_output_chars
         self.max_reasoning_chars = max_reasoning_chars
         self.check_interval_chars = max(16, check_interval_chars)
+        self.long_check_interval_chars = max(16, long_check_interval_chars)
 
         self._content = ""
         self._reasoning = ""
         self._in_inline_think = False
+        self._think_content_start = 0
+        self._post_think_start = 0
         self._last_checked_content = 0
         self._last_checked_reasoning = 0
+        self._last_long_checked_content = 0
+        self._last_long_checked_reasoning = 0
 
     def feed_reasoning(self, delta: str) -> GuardEvent | None:
         if not delta:
@@ -150,19 +156,36 @@ class TextLoopGuard:
             )
         if len(self._reasoning) - self._last_checked_reasoning >= self.check_interval_chars:
             self._last_checked_reasoning = len(self._reasoning)
-            return self._check_buffer(self._reasoning, channel="reasoning", is_reasoning=True)
+            run_long = len(self._reasoning) - self._last_long_checked_reasoning >= self.long_check_interval_chars
+            if run_long:
+                self._last_long_checked_reasoning = len(self._reasoning)
+            return self._check_buffer(
+                self._reasoning, channel="reasoning", is_reasoning=True, run_long_blocks=run_long
+            )
         return None
 
     def feed_content(self, delta: str) -> GuardEvent | None:
         if not delta:
             return None
+        prev_len = len(self._content)
         self._content += delta
 
-        # Track inline <think>...</think> blocks emitted inside content
-        if "<think>" in self._content and "</think>" not in self._content[self._content.rfind("<think>") :]:
-            self._in_inline_think = True
-        else:
-            self._in_inline_think = False
+        # Incremental state machine for inline <think>...</think> blocks
+        while True:
+            if not self._in_inline_think:
+                idx = self._content.find("<think>", max(self._post_think_start, prev_len - 6))
+                if idx == -1:
+                    break
+                self._in_inline_think = True
+                self._think_content_start = idx + 7
+                prev_len = self._think_content_start
+            else:
+                idx = self._content.find("</think>", max(self._think_content_start, prev_len - 7))
+                if idx == -1:
+                    break
+                self._in_inline_think = False
+                self._post_think_start = idx + 8
+                prev_len = self._post_think_start
 
         if self.max_output_chars > 0 and len(self._content) >= self.max_output_chars:
             return GuardEvent(
@@ -174,24 +197,27 @@ class TextLoopGuard:
 
         if len(self._content) - self._last_checked_content >= self.check_interval_chars:
             self._last_checked_content = len(self._content)
+            run_long = len(self._content) - self._last_long_checked_content >= self.long_check_interval_chars
+            if run_long:
+                self._last_long_checked_content = len(self._content)
             # If currently inside an inline <think> block, evaluate only the think span with lenient rules
             if self._in_inline_think:
-                think_start = self._content.rfind("<think>") + len("<think>")
+                think_start = self._think_content_start
                 return self._check_buffer(
                     self._content[think_start:],
                     channel="reasoning",
                     is_reasoning=True,
                     base_offset=think_start,
+                    run_long_blocks=run_long,
                 )
             # After </think>, inspect only post-think answer content under normal rules
-            check_offset = 0
-            if "</think>" in self._content:
-                check_offset = self._content.rfind("</think>") + len("</think>")
+            check_offset = self._post_think_start
             return self._check_buffer(
                 self._content[check_offset:],
                 channel="content",
                 is_reasoning=False,
                 base_offset=check_offset,
+                run_long_blocks=run_long,
             )
         return None
 
@@ -205,7 +231,7 @@ class TextLoopGuard:
                     detail=f"Reasoning output exceeded limit ({self.max_reasoning_chars} chars).",
                     trim_to=self.max_reasoning_chars,
                 )
-            ev = self._check_buffer(self._reasoning, channel="reasoning", is_reasoning=True)
+            ev = self._check_buffer(self._reasoning, channel="reasoning", is_reasoning=True, run_long_blocks=True)
             if ev:
                 return ev
         if self._content:
@@ -216,14 +242,13 @@ class TextLoopGuard:
                     detail=f"Assistant output exceeded limit ({self.max_output_chars} chars).",
                     trim_to=self.max_output_chars,
                 )
-            check_offset = 0
-            if "</think>" in self._content:
-                check_offset = self._content.rfind("</think>") + len("</think>")
+            check_offset = self._post_think_start
             return self._check_buffer(
                 self._content[check_offset:],
                 channel="content",
                 is_reasoning=False,
                 base_offset=check_offset,
+                run_long_blocks=True,
             )
         return None
 
@@ -234,6 +259,7 @@ class TextLoopGuard:
         channel: str,
         is_reasoning: bool,
         base_offset: int = 0,
+        run_long_blocks: bool = True,
     ) -> GuardEvent | None:
         tail = buf[-9500:]
         tail_offset = base_offset + (len(buf) - len(tail))
@@ -315,7 +341,7 @@ class TextLoopGuard:
             )
 
         # 3b. Long-text block repetition across 9,000-char window
-        long_blk = _detect_long_blocks(tail, min_occurrences=5 if is_reasoning else 3)
+        long_blk = _detect_long_blocks(tail, min_occurrences=5 if is_reasoning else 3) if run_long_blocks else None
         if long_blk:
             unit_len, repeats = long_blk
             return GuardEvent(

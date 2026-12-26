@@ -11,6 +11,7 @@ from typing import Any
 from oh_my_local_mcp.client import LocalLLMClient
 from oh_my_local_mcp.harness import AgenticHarness
 from oh_my_local_mcp.staging import StagedRunManager
+from oh_my_local_mcp import server
 from tests.test_harness import MockLLMServer, _make_settings
 
 
@@ -258,3 +259,115 @@ async def test_p04_budget_nudge_and_turns_left(tmp_path: Path) -> None:
     )
     assert "[Budget nudge]" in all_tool_content
     assert "[Turns left:" in all_tool_content
+
+
+async def test_inline_think_stripped_from_history(tmp_path: Path) -> None:
+    repo = _make_repo(tmp_path)
+    staging = StagedRunManager()
+
+    def worker(req: dict[str, Any], idx: int) -> dict[str, Any]:
+        if idx == 0:
+            return {
+                "choices": [
+                    {
+                        "message": {
+                            "role": "assistant",
+                            "content": "<think>internal scratchpad</think>",
+                            "tool_calls": [
+                                {
+                                    "id": "c1",
+                                    "type": "function",
+                                    "function": {"name": "list_files", "arguments": json.dumps({"path": "."})},
+                                }
+                            ],
+                        }
+                    }
+                ],
+                "usage": {"prompt_tokens": 10, "completion_tokens": 5},
+            }
+        return _finish_call("c2", "done")
+
+    with MockLLMServer(worker) as mock:
+        harness = AgenticHarness(LocalLLMClient(_make_settings(mock.base_url)), staging_manager=staging)
+        res = await harness.run(
+            task="List files.",
+            workspace_path=str(repo),
+            write_mode="staged",
+        )
+
+    assert res.status == "completed"
+    last_req = mock.calls[-1]
+    messages = last_req.get("messages", [])
+    assistant_contents = [m.get("content", "") for m in messages if m.get("role") == "assistant"]
+    for content in assistant_contents:
+        assert "<think>" not in content
+        assert "internal scratchpad" not in content
+
+
+async def test_mid_turn_timeout_preserves_changes_and_runs_rescue_gate(tmp_path: Path) -> None:
+    repo = _make_repo(tmp_path)
+    staging = StagedRunManager()
+
+    def worker(req: dict[str, Any], idx: int) -> dict[str, Any]:
+        if idx == 0:
+            return _tool_call("c1", "write_file", path="rescued_wall.py", content="print('ok')\n")
+        time.sleep(4.0)
+        return _finish_call("c2", "done")
+
+    with MockLLMServer(worker) as mock:
+        harness = AgenticHarness(LocalLLMClient(_make_settings(mock.base_url)), staging_manager=staging)
+        res = await harness.run(
+            task="Write rescued_wall.py.",
+            workspace_path=str(repo),
+            verify_command="python3 rescued_wall.py",
+            max_wall_seconds=2,
+            write_mode="direct",
+        )
+
+    assert res.status == "verified_success"
+    assert res.rescue_gate is True
+    assert (repo / "rescued_wall.py").exists()
+
+
+async def test_staged_verified_success_auto_omits_trace_and_keeps_diff(tmp_path: Path) -> None:
+    repo = _make_repo(tmp_path)
+    staging = StagedRunManager()
+
+    def worker(req: dict[str, Any], idx: int) -> dict[str, Any]:
+        if idx == 0:
+            return _tool_call("c1", "write_file", path="hello.py", content="print('hello')\n")
+        return _finish_call("c2", "Added hello.py.")
+
+    with MockLLMServer(worker) as mock:
+        harness = AgenticHarness(LocalLLMClient(_make_settings(mock.base_url)), staging_manager=staging)
+        res = await harness.run(
+            task="Add hello.py.",
+            workspace_path=str(repo),
+            verify_command="python3 hello.py",
+            write_mode="staged",
+            diff_mode="auto",
+        )
+
+    md = res.to_markdown()
+    assert "### Unified Diff" in md
+    assert "### Execution Trace" not in md
+
+
+async def test_sessions_lru_eviction(monkeypatch) -> None:
+    def worker(req: dict[str, Any], idx: int) -> dict[str, Any]:
+        return {
+            "choices": [{"message": {"role": "assistant", "content": "ok"}}],
+            "usage": {"prompt_tokens": 1, "completion_tokens": 1},
+        }
+
+    with MockLLMServer(worker) as mock:
+        monkeypatch.setenv("LOCAL_LLM_BASE_URL", mock.base_url)
+        server._sessions.clear()
+        for i in range(server.MAX_SESSIONS):
+            await server.local_llm_chat(prompt=f"msg {i}", session_id=f"s_{i}")
+        await server.local_llm_chat(prompt="touch", session_id="s_0")
+        await server.local_llm_chat(prompt="new", session_id="s_new")
+        assert "s_0" in server._sessions
+        assert "s_1" not in server._sessions
+        assert len(server._sessions) == server.MAX_SESSIONS
+        server._sessions.clear()
